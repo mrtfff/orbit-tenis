@@ -9,6 +9,7 @@ import { buildPlanetDesc } from './world.js';
 import { Planet } from './core/planet.js';
 import { courtGeometry, SURFACES } from './physics/court.js';
 import { sphereCourt } from './physics/sphere_court.js';
+import { HumanController, HUMAN_SHOTS } from './human.js';
 import { t, setLang, getLang, applyI18nDom, SHOT_KEY, REASON_KEY, CONIC_KEY, CAMERA_KEY, planetPresetName } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
@@ -25,6 +26,7 @@ const PLANET_KEYS = PRESET_ORDER.filter((k) => PRESETS[k] && k !== 'gezengenek_1
 const REASON_ORDER = ['out', 'net', 'ownSide', 'fault', 'doubleBounce', 'returnedBounce', 'leftArenaOut', 'leftArenaAfter'];
 const REPLAY_SPEED = 0.6, REPLAY_SPAN_SIM = 2.8;
 const CAMERA_ORDER = ['orbit', 'broadcast', 'follow', 'top', 'auto'];
+const HUMAN_CAMERA = 'fps';
 
 // ---------------------------------------------------------------------------
 // Yardımcı biçimlendirme
@@ -97,7 +99,9 @@ const state = {
   paused: false, cameraMode: 'orbit', ui: { prediction: true, trails: true, heatmap: false },
   replay: null, replayShown: 0, report: null, draft: null, lang: 'tr',
   hudAcc: 0, predKey: '', toastTimer: null, bannerTimer: null, lastTs: 0, trainAcc: 0, truthy: true,
+  human: new HumanController(), humanMatch: false, humanLocked: false,
 };
+function cameraOrder() { return state.humanMatch ? [HUMAN_CAMERA, ...CAMERA_ORDER] : CAMERA_ORDER; }
 window.__tennis = state;
 
 function applyUiFromSettings() {
@@ -137,9 +141,11 @@ function bannerHide() { $('banner').classList.add('hidden'); clearTimeout(state.
 // Kamera seçicileri, dil, ses
 // ---------------------------------------------------------------------------
 function fillCameraSelects() {
+  const order = cameraOrder(); // insan modunda 'fps' de seçilebilir (varsayılan)
   for (const id of ['selCamera', 'setCamera']) {
     const sel = $(id); if (!sel) continue;
-    sel.innerHTML = CAMERA_ORDER.map((k) => `<option value="${k}">${esc(t(CAMERA_KEY[k]))}</option>`).join('');
+    const list = id === 'setCamera' ? CAMERA_ORDER : order;
+    sel.innerHTML = list.map((k) => `<option value="${k}">${esc(t(CAMERA_KEY[k]))}</option>`).join('');
     if (id === 'selCamera') sel.value = state.cameraMode;
     else sel.value = (state.draft && state.draft.ui && state.draft.ui.camera) || state.settings.ui.camera || 'orbit';
   }
@@ -150,6 +156,8 @@ function refreshLanguage() {
   document.title = 'OrbitTennis — ' + t('tagline');
   $('rulesBody').innerHTML = t('rulesHtml');
   fillCameraSelects();
+  fillShotChips();
+  updateHumanHud();
   $('btnLang').textContent = state.lang === 'tr' ? 'TR | EN' : 'TR | EN';
   updateTopInfo(); updateMenuSetup();
   if (state.screen === 'settings' && state.draft) fillSettingsForm(state.draft, { keepDraft: true });
@@ -231,6 +239,8 @@ const SCREENS = ['screen-menu', 'screen-settings', 'screen-rules', 'screen-repor
 function hideScreens() { for (const id of SCREENS) $(id).classList.add('hidden'); $('hud').classList.add('hidden'); $('hud-training').classList.add('hidden'); $('trainPanel').classList.add('hidden'); }
 function gotoMenu() {
   if (state.replay) state.replay.active = false;
+  state.human.end(); state.humanMatch = false;
+  $('hud').classList.remove('human-mode'); $('selSpeed').disabled = false;
   state.screen = 'menu'; state.replay = null; hideScreens();
   $('screen-menu').classList.remove('hidden');
   $('replayBadge').classList.add('hidden'); bannerHide();
@@ -441,28 +451,51 @@ function resetSettingsForm() {
 // ---------------------------------------------------------------------------
 // MAÇ / motor bağlantısı
 // ---------------------------------------------------------------------------
-function startMatch() {
+/** Maç başlat: human=false → AI vs AI (izle), human=true → AI vs İnsan (1. şahıs; ORBIT-1'i kullanıcı yönetir). */
+function startMatch({ human = false } = {}) {
   state.audio.ensure();
   const es = engineSettings();
+  const names = human ? [t('youName'), 'ORBIT-2'] : NAMES;
   let eng;
-  try { eng = createEngine(es, { hooks: { onEvent: handleEngineEvent }, names: NAMES }); } catch (e) { showToast('Motor başlatılamadı: ' + e.message, 4000); return; }
+  try {
+    eng = createEngine(es, {
+      hooks: { onEvent: handleEngineEvent, humanTick: human ? ((e, h) => state.human.tick(e, h)) : undefined },
+      names, human: human ? 0 : null,
+    });
+  } catch (e) { showToast('Motor başlatılamadı: ' + e.message, 4000); return; }
   state.engine = eng;
+  state.humanMatch = !!human;
   state.replay = null; state.replayShown = 0; state.paused = false; state.screen = 'game';
   hideScreens();
   $('hud').classList.remove('hidden'); $('hud-training').classList.add('hidden'); $('trainPanel').classList.add('hidden');
   $('replayBadge').classList.add('hidden'); bannerHide();
+  $('btnPause').textContent = '❚❚';
   // görünüm & ayarlar
   state.scene.setWorld(eng.planet, eng.court, eng.surface);
+  if (human) { state.human.begin(eng, 0); state.cameraMode = HUMAN_CAMERA; }
+  else {
+    state.human.end();
+    state.cameraMode = CAMERA_ORDER.includes(state.settings.ui.camera) ? state.settings.ui.camera : 'orbit';
+  }
+  fillCameraSelects();
   state.scene.setCameraMode(state.cameraMode);
-  state.scene.cacheTargets(eng.court ? [] : []); state.scene.setTargetsVisible(false);
+  state.scene.clearAim();
+  state.scene.cacheTargets([]); state.scene.setTargetsVisible(false);
   state.scene.setHeatVisible(false); state.scene.setTargets([], -1);
   state.ui = { prediction: state.settings.ui.prediction !== false, trails: state.settings.ui.trails !== false, heatmap: !!state.settings.ui.heatmap };
   syncUiButtons();
-  $('selSpeed').value = '1'; state.speed = 1;
+  $('selSpeed').value = '1'; state.speed = 1; $('selSpeed').disabled = !!human; // insan modu gerçek zamanlı oynanır
   $('selCamera').value = state.cameraMode;
+  $('hud').classList.toggle('human-mode', !!human);
   updateHeatTexture(true);
   updateScoreboard(true); updateHud(true);
-  bannerShow(t('serveBanner', { name: NAMES[eng.match.server] }), t('gamesFmt', { n: eng.match.gamesToWin }) + ' · ' + planetDisplayName(state.settings.planet), 'info', 1800);
+  if (human) {
+    updateHumanHud();
+    bannerShow(t('serveBanner', { name: eng.names[eng.match.server] }), t('hpClickToLock'), 'info', 2200);
+    state.human.requestLock(); // tıklama hareketi içindeyiz → fare kilidi istenir (reddedilirse ekrana tıkla ipucu görünür)
+  } else {
+    bannerShow(t('serveBanner', { name: eng.names[eng.match.server] }), t('gamesFmt', { n: eng.match.gamesToWin }) + ' · ' + planetDisplayName(state.settings.planet), 'info', 1800);
+  }
 }
 function syncUiButtons() {
   $('btnPrediction').classList.toggle('active', state.ui.prediction);
@@ -476,14 +509,16 @@ function shortReason(reason) { const k = REASON_KEY[reason]; return k ? t(k) : r
 function handleEngineEvent(evt) {
   const eng = state.engine; if (!eng) return;
   switch (evt.type) {
+    case 'setup': state.human.resetPoint(); break;
     case 'hit': state.audio.hit(0.5 + 0.5 * Math.min(1, evt.speed / 20)); break;
     case 'bounce': state.audio.bounce(Math.min(1.2, 0.4 + Math.abs(evt.speedIn || 0) / 9)); break;
     case 'net': state.audio.net(); break;
     case 'toss': state.audio.toss(); break;
     case 'retoss': break;
-    case 'serve_ready': if (!state.replay) bannerShow(t('serveBanner', { name: NAMES[eng.match.server] }), '', 'info', 1500); break;
+    case 'serve_ready': if (!state.replay) bannerShow(t('serveBanner', { name: eng.names[eng.match.server] }), '', 'info', 1500); updateHumanHud(); break;
     case 'point': {
-      const name = NAMES[evt.winner];
+      state.human.resetPoint();
+      const name = eng.names[evt.winner];
       const sub = `${shortReason(evt.reason)} · ${t('rallyHitsFmt', { n: evt.hits })}`;
       const cls = evt.matchWon ? 'match' : (evt.gameWon ? 'game' : (evt.winner === 0 ? 'p1' : 'p2'));
       if (!state.replay) bannerShow(evt.matchWon ? t('matchBanner', { name }) : t('pointBanner', { name }), sub + (evt.gameWon && !evt.matchWon ? ` · ${t('gameBanner', { name, a: eng.match.games[0], b: eng.match.games[1] })}` : ''), cls, evt.matchWon ? 6000 : 2400);
@@ -514,7 +549,10 @@ function startReplay(frames, { returnTo = 'game', label = '' } = {}) {
   $('replayBadge').classList.remove('hidden');
   $('replayBadgeText').textContent = `${t('replayBadge')} · ${(slice.length / 30).toFixed(1)} s`;
   bannerHide();
-  if (returnTo === 'report') { hideScreens(); $('hud').classList.remove('hidden'); $('hud-training').classList.add('hidden'); $('trainPanel').classList.add('hidden'); state.screen = 'game'; state.scene.cameraMode = state.cameraMode; state.scene.setCameraMode(state.cameraMode); }
+  if (returnTo === 'report') { hideScreens(); $('hud').classList.remove('hidden'); $('hud-training').classList.add('hidden'); $('trainPanel').classList.add('hidden'); state.screen = 'game'; if (!state.humanMatch) { state.scene.cameraMode = state.cameraMode; state.scene.setCameraMode(state.cameraMode); } }
+  // 1. şahıs maçında tekrar her zaman üçüncü şahıs sinematik kamerayla izlenir; bitince oyuncunun kamerasına dönülür
+  if (state.humanMatch) state.scene.setCameraMode('auto');
+  else if (returnTo === 'report') state.scene.setCameraMode(state.cameraMode);
   return true;
 }
 function endReplay({ skipped = false } = {}) {
@@ -527,9 +565,10 @@ function endReplay({ skipped = false } = {}) {
     state.scene.setCameraMode('auto');
     return;
   }
-  // oyuna dön: sayı arası duraklamayı kısalt
+  // oyuna dön: sayı arası duraklamayı kısalt; insan modunda oyuncunun kamerasına dön
   const eng = state.engine;
   if (eng && eng.phase === 'point_over') { eng.phaseT = Math.min(eng.phaseT, skipped ? 0.35 : 0.7); }
+  if (state.humanMatch) state.scene.setCameraMode(state.cameraMode);
   void rp;
 }
 function updateReplay(dtReal) {
@@ -614,19 +653,36 @@ function renderGame(dtReal) {
       : [{ x: fr.p0[0], z: fr.p0[1], swing: fr.swing0 || 0 }, { x: fr.p1[0], z: fr.p1[1], swing: fr.swing1 || 0 }];
     sc.updateFrame({ ball: fr.ball, robots, traj, bounceMarks: [], pred: null, showTrails: state.ui.trails, showPrediction: false });
     sc.setHeatVisible(false);
+    sc.clearAim(); // tekrar sırasında nişan işareti görünmez
     sc.updateCamera(dtReal, fr.ball); sc.render();
     return;
   }
   let pred = null;
   if (state.ui.prediction && eng.ball.active && (eng.phase === 'rally' || eng.phase === 'serve')) pred = buildPredictionForHud(eng);
   const isS = eng.court.shape === 'sphere';
+  // 1. ŞAHIS: kamera oyuncunun gözünde; kendi robotu (fps kamerasında) gizlenir; nişan halkası hedefi gösterir
+  const human = state.humanMatch && state.human.enabled && eng.humanIdx !== null;
+  if (human) {
+    const hi = eng.humanIdx, aiH = eng.ais[hi];
+    sc.setFpsState(aiH.dir, state.human.yaw, state.human.pitch, state.human.eye, aiH.side);
+    if (state.human.isPaused()) sc.clearAim();
+    else {
+      const aim = state.human.aim(eng);
+      if (aim) { sc.setAimTarget(aim.dir, aim.valid); state.humanAimValid = aim.valid; } else sc.clearAim();
+    }
+  } else sc.clearAim();
+  const hideIdx = human && sc.cameraMode === 'fps' ? eng.humanIdx : -1;
   const robots = isS
-    ? eng.ais.map((ai) => ({ dir: ai.dir, swing: ai.swing }))
-    : eng.ais.map((ai) => ({ x: ai.x, z: ai.z, swing: ai.swing, vx: ai.vx, vz: ai.vz }));
+    ? eng.ais.map((ai, i) => ({ dir: ai.dir, swing: ai.swing, vx: ai.vel3[0], vz: ai.vel3[2], visible: i !== hideIdx }))
+    : eng.ais.map((ai, i) => ({ x: ai.x, z: ai.z, swing: ai.swing, vx: ai.vx, vz: ai.vz, visible: i !== hideIdx }));
   const marks = eng.bounceMarks.map((b) => (isS ? { pos: b.pos, normal: b.dir, valid: b.inCourt } : { x: b.x, z: b.z, valid: b.inCourt }));
-  sc.updateFrame({ ball: eng.ball.state.pos, robots, traj: eng.traj, bounceMarks: marks, pred, showTrails: state.ui.trails, showPrediction: state.ui.prediction });
+  // 1. şahıs fps kamerasında: elde tutulan top (henüz atılmamış) ve parlama halesi gösterilmez; top atılınca görünür
+  const fpsNow = human && sc.cameraMode === 'fps';
+  const ballPos = (fpsNow && !eng.ball.active) ? null : eng.ball.state.pos;
+  sc.updateFrame({ ball: ballPos, robots, traj: eng.traj, bounceMarks: marks, pred, showTrails: state.ui.trails, showPrediction: state.ui.prediction, fps: fpsNow });
   if (state.ui.heatmap) { updateHeatTexture(false); }
   sc.setHeatVisible(state.ui.heatmap);
+  if (human) drawFpsRadar(eng);
   sc.updateCamera(dtReal, eng.ball.state.pos); sc.render();
 }
 
@@ -678,6 +734,97 @@ function updateHud(force = false) {
   } else {
     $('orbitList').innerHTML = ''; $('orbitNote').textContent = '';
   }
+  if (state.humanMatch) updateHumanHud();
+}
+// ---------------------------------------------------------------------------
+// 1. ŞAHIS (AI vs İnsan) HUD: nişangâh bağlam ipucu + vuruş çipleri
+// ---------------------------------------------------------------------------
+function fillShotChips() {
+  const el = $('fpsShots'); if (!el) return;
+  el.innerHTML = HUMAN_SHOTS.map((sh, i) => `<button class="btn btn-mini fps-shot" type="button" data-shot="${sh}"><b>${i + 1}</b> ${esc(t(SHOT_KEY[sh]))}</button>`).join('');
+  for (const b of el.querySelectorAll('button')) b.addEventListener('click', () => state.human.setShotType(b.dataset.shot));
+  updateHumanHud();
+}
+function updateHumanHud() {
+  const hud = $('hud'); if (!hud) return;
+  const on = state.humanMatch && state.screen === 'game' && state.human.enabled;
+  hud.classList.toggle('human-mode', on);
+  if (!on) return;
+  const eng = state.engine;
+  for (const chip of document.querySelectorAll('#fpsShots [data-shot]')) chip.classList.toggle('active', chip.dataset.shot === state.human.shotType);
+  const prompt = $('fpsPrompt'); if (!prompt) return;
+  let txt = '';
+  if (state.replay && state.replay.active) txt = '';
+  else if (state.paused) txt = t('hpPaused');
+  else if (!state.human.locked) txt = t('hpClickToLock');
+  else if (eng) {
+    if (eng.phase === 'serve' && eng.match.server === state.human.humanIdx && !eng.serve.tossed) txt = t('hpServe');
+    else if (!state.humanAimValid && (eng.phase === 'rally' || (eng.phase === 'serve' && eng.match.server === state.human.humanIdx))) txt = t('hpAimBad');
+  }
+  prompt.textContent = txt; prompt.classList.toggle('hidden', !txt);
+}
+/**
+ * 1. ŞAHIS RADARI (dünya haritası): yatay β·R (boylam ±πR), dikey α·R (enlem ±πR/2; üst SEN, alt ORBIT-2 yarımküresi).
+ * Küçük gezegende ufuk ~7 m uzakta olduğundan rakip/file çoğu zaman ufkun ötesindedir; radar topu, tahmin yolunu,
+ * sekme halkasını, rakipleri ve nişan hedefini (yeşil/kırmızı) gösterir.
+ */
+function drawFpsRadar(eng) {
+  const cv = $('fpsRadar'); if (!cv || !eng || eng.court.shape !== 'sphere') return;
+  const g = cv.getContext('2d'); if (!g) return;
+  const W = 260, H = 140, c = eng.court, R = c.Rc, U = Math.PI * R, V = Math.PI * R / 2;
+  g.setTransform(2, 0, 0, 2, 0, 0); g.clearRect(0, 0, W, H);
+  const pad = 6, sc = Math.min((W - pad * 2) / (2 * U), (H - pad * 2) / (2 * V));
+  const ox = (W - 2 * U * sc) / 2, oy = (H - 2 * V * sc) / 2;
+  const px = (bm) => ox + (bm + U) * sc, py = (am) => oy + (am + V) * sc;
+  const toMap = (p) => { const r = Math.hypot(p[0], p[1], p[2]) || 1; return [px(Math.atan2(p[1], p[2]) * R), py(Math.asin(clamp(p[0] / r, -1, 1)) * R)]; };
+  g.fillStyle = 'rgba(7, 13, 25, 0.86)'; g.fillRect(0, 0, W, H);
+  g.fillStyle = 'rgba(79, 209, 255, 0.085)'; g.fillRect(px(-U), py(-V), 2 * U * sc, V * sc);
+  g.fillStyle = 'rgba(255, 138, 76, 0.085)'; g.fillRect(px(-U), py(0), 2 * U * sc, V * sc);
+  g.strokeStyle = 'rgba(70, 100, 140, 0.6)'; g.lineWidth = 1; g.strokeRect(0.5, 0.5, W - 1, H - 1);
+  g.strokeStyle = 'rgba(240, 246, 255, 0.16)'; g.beginPath(); g.moveTo(px(0), py(-V)); g.lineTo(px(0), py(V)); g.stroke();
+  for (const v of [-c.serviceLine, c.serviceLine]) { g.beginPath(); g.moveTo(px(-U), py(v)); g.lineTo(px(U), py(v)); g.stroke(); }
+  g.strokeStyle = 'rgba(255, 255, 255, 0.85)'; g.lineWidth = 1.8; g.beginPath(); g.moveTo(px(-U), py(0)); g.lineTo(px(U), py(0)); g.stroke(); // file (ekvator)
+  // tahmin yolu + ilk sekme halkası
+  const pred = eng.pred;
+  if (pred && eng.ball.active) {
+    const sm = pred.samples || [];
+    g.fillStyle = 'rgba(155, 232, 255, 0.5)';
+    for (let i = 0; i < sm.length; i += 4) { const s = sm[i], [x, y] = toMap([s.x, s.y, s.z]); g.beginPath(); g.arc(x, y, 1.05, 0, Math.PI * 2); g.fill(); }
+    const b0 = pred.bounces[0];
+    if (b0) {
+      const d = dirOf(b0.pos), side = c.sideOfDir(d), hitter = eng.match.lastHitter;
+      const valid = hitter === null ? (side === eng.match.receiver && c.inSinglesDir(d)) : (side === 1 - hitter && c.inSinglesDir(d));
+      const [bx, by] = toMap(b0.pos);
+      g.strokeStyle = valid ? 'rgba(69, 212, 131, 0.95)' : 'rgba(248, 113, 113, 0.95)'; g.lineWidth = 1.4;
+      g.beginPath(); g.arc(bx, by, 3.4, 0, Math.PI * 2); g.stroke();
+    }
+  }
+  // nişan: insandan hedefe kesikli çizgi + hedef halkası (yeşil geçerli / kırmızı geçersiz)
+  const human = state.human, aiH = eng.ais[human.humanIdx];
+  const [hx, hy] = toMap(aiH.pos3);
+  const aim = human.aim(eng);
+  if (aim) {
+    const [ax, ay] = toMap(aim.dir);
+    g.strokeStyle = 'rgba(233, 255, 77, 0.42)'; g.lineWidth = 1; g.setLineDash([3, 3]);
+    g.beginPath(); g.moveTo(hx, hy); g.lineTo(ax, ay); g.stroke(); g.setLineDash([]);
+    g.strokeStyle = aim.valid ? 'rgba(233, 255, 77, 0.98)' : 'rgba(248, 113, 113, 0.98)'; g.lineWidth = 1.6;
+    g.beginPath(); g.arc(ax, ay, 4.2, 0, Math.PI * 2); g.stroke();
+    g.fillStyle = g.strokeStyle; g.beginPath(); g.arc(ax, ay, 1.2, 0, Math.PI * 2); g.fill();
+  }
+  // oyuncular (önce rakip, sonra insan üstte)
+  for (let i = 1; i >= 0; i--) {
+    const ai = eng.ais[i], [x, y] = toMap(ai.pos3);
+    g.fillStyle = i === 0 ? '#4fd1ff' : '#ff8a4c';
+    g.beginPath(); g.arc(x, y, i === 0 ? 3.1 : 2.6, 0, Math.PI * 2); g.fill();
+    if (i === 0) { g.strokeStyle = 'rgba(255,255,255,0.9)'; g.lineWidth = 1; g.beginPath(); g.arc(x, y, 4.9, 0, Math.PI * 2); g.stroke(); }
+  }
+  // top
+  if (eng.ball.active) {
+    const [x, y] = toMap(eng.ball.state.pos);
+    g.fillStyle = '#e9ff4d'; g.strokeStyle = 'rgba(0,0,0,0.75)'; g.lineWidth = 1;
+    g.beginPath(); g.arc(x, y, 2.5, 0, Math.PI * 2); g.fill(); g.stroke();
+  }
+  g.setTransform(1, 0, 0, 1, 0, 0);
 }
 function updateHeatTexture(force = false) {
   const eng = state.engine; if (!eng || !eng.heat) return;
@@ -724,7 +871,7 @@ function buildReport(eng) {
     </div>
     <div class="report-card">
       <h3>${esc(t('reportStats'))}</h3>
-      <table class="stat-table"><thead><tr><th></th><th>ORBIT-1</th><th>ORBIT-2</th></tr></thead><tbody>
+      <table class="stat-table"><thead><tr><th></th><th>${esc(m.names[0])}</th><th>${esc(m.names[1])}</th></tr></thead><tbody>
         ${statRow(t('statPoints'), st.pointsWon[0], st.pointsWon[1], true)}
         ${statRow(t('statWinners'), st.winners[0], st.winners[1])}
         ${statRow(t('statErrors'), st.unforcedErrors[0], st.unforcedErrors[1])}
@@ -743,8 +890,8 @@ function buildReport(eng) {
     <div class="report-card">
       <h3>${esc(t('reportTrainingTitle'))}</h3>
       <div class="kv-list">
-        <div class="kv-row"><span class="k">ORBIT-1</span><span class="v">${esc(t('levelFmt', { n: ts.p1.level }))} · ${esc(t('trainAcc'))} %${fmtNum(ts.p1.acc, 3)}</span></div>
-        <div class="kv-row"><span class="k">ORBIT-2</span><span class="v">${esc(t('levelFmt', { n: ts.p2.level }))} · ${esc(t('trainAcc'))} %${fmtNum(ts.p2.acc, 3)}</span></div>
+        <div class="kv-row"><span class="k">${esc(m.names[0])}</span><span class="v">${esc(t('levelFmt', { n: ts.p1.level }))} · ${esc(t('trainAcc'))} %${fmtNum(ts.p1.acc, 3)}</span></div>
+        <div class="kv-row"><span class="k">${esc(m.names[1])}</span><span class="v">${esc(t('levelFmt', { n: ts.p2.level }))} · ${esc(t('trainAcc'))} %${fmtNum(ts.p2.acc, 3)}</span></div>
       </div>
     </div>
     <div class="report-card">
@@ -765,7 +912,7 @@ function buildReport(eng) {
   $('drawHost').innerHTML = svg;
   applyDrawLayers();
   // eylemler
-  $('btnReportAgain').addEventListener('click', () => { startMatch(); });
+  $('btnReportAgain').addEventListener('click', () => { startMatch({ human: eng.humanIdx !== null }); }); // aynı modda yeni maç
   $('btnReportMenu').addEventListener('click', () => { gotoMenu(); });
   $('btnReportReplay').addEventListener('click', () => {
     const p = eng.pointLog[eng.pointLog.length - 1];
@@ -982,7 +1129,8 @@ function toggleUiFlag(flag) {
 }
 function wireEvents() {
   // menü
-  $('btnStartMatch').addEventListener('click', () => { state.audio.ensure(); startMatch(); });
+  $('btnStartMatch').addEventListener('click', () => { state.audio.ensure(); startMatch({ human: false }); });
+  $('btnStartHuman').addEventListener('click', () => { state.audio.ensure(); startMatch({ human: true }); });
   $('btnOpenSettings').addEventListener('click', openSettings);
   $('btnOpenRules').addEventListener('click', openRules);
   $('btnOpenTraining').addEventListener('click', openTraining);
@@ -1080,9 +1228,12 @@ function wireEvents() {
     const tag = (e.target && e.target.tagName || '').toLowerCase();
     if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
     if (state.screen === 'game') {
-      if (e.key === ' ') { e.preventDefault(); if (state.replay) return; togglePause(); }
-      else if (e.key === 'Escape' && state.replay) { endReplay({ skipped: true }); }
-      else if ((e.key === 'c' || e.key === 'C') && !state.replay) { const i = CAMERA_ORDER.indexOf(state.cameraMode); setCamera(CAMERA_ORDER[(i + 1) % CAMERA_ORDER.length]); }
+      const humanOn = state.humanMatch && state.human.enabled;
+      if (e.key === ' ') { // insan modunda Boşluk = vuruş (HumanController); AI vs AI'da duraklat
+        if (humanOn) return;
+        e.preventDefault(); if (state.replay) return; togglePause();
+      } else if (e.key === 'Escape' && state.replay) { endReplay({ skipped: true }); }
+      else if ((e.key === 'c' || e.key === 'C') && !state.replay) { const order = cameraOrder(); const i = order.indexOf(state.cameraMode); setCamera(order[(i + 1) % order.length]); }
       else if ((e.key === 'r' || e.key === 'R') && !state.replay) replayLastPoint();
       else if ((e.key === 'h' || e.key === 'H')) toggleUiFlag('heatmap');
       else if ((e.key === 'p' || e.key === 'P')) toggleUiFlag('prediction');
@@ -1127,8 +1278,16 @@ function init() {
   applyUiFromSettings();
   state.audio.setEnabled(!!state.settings.ui.sound);
   state.scene = new Scene3D($('stage-bg'));
+  // 1. şahıs denetleyicisi: fare kilidi + WASD + nişan/vuruş (tuval üzerinde)
+  state.human.attach(state.scene.renderer.domElement, {
+    isPaused: () => state.paused || !!(state.replay && state.replay.active) || state.screen !== 'game',
+    onShot: () => updateHumanHud(),
+    onLock: (l) => { state.humanLocked = l; updateHumanHud(); },
+    onToss: () => {}, onSwing: () => {},
+  });
   wireEvents();
   fillCameraSelects();
+  fillShotChips();
   refreshLanguage();
   // ilk açılışta önizleme dünyası
   try { state.preview = null; buildPreviewWorld(); } catch (e) { showBannerError(e); }

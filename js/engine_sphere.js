@@ -22,10 +22,12 @@ const normalize3 = (v) => { const n = norm3(v) || 1e-12; return [v[0] / n, v[1] 
 const STUCK_LIMIT_S = 32; // top yörüngede kalıp hiçbir olay üretmezse (vakumda dairesel yörünge) oyun dışı say
 
 export class SphereEngine {
-  constructor(settings, { hooks = {}, seed = 20261227, names = ['ORBIT-1', 'ORBIT-2'] } = {}) {
+  /** opts.human: 0 ya da 1 → o oyuncuyu AI sürmez; app'teki HumanController (hooks.humanTick) yönetir (1. şahıs). */
+  constructor(settings, { hooks = {}, seed = 20261227, names = ['ORBIT-1', 'ORBIT-2'], human = null } = {}) {
     this.hooks = hooks;
     this.seed = seed;
     this.names = names;
+    this.humanIdx = (human === 0 || human === 1) ? human : null;
     this.rng = mulberry32((seed ^ 0x5bd1e995) >>> 0);
     this.settings = JSON.parse(JSON.stringify(settings));
     this.match = new TennisMatch({ gamesToWin: this.settings.match?.gamesToWin ?? 4, names });
@@ -61,6 +63,7 @@ export class SphereEngine {
       trainingLevel: tr[i === 0 ? 'p1' : 'p2']?.level || 0,
       court: this.court,
     }));
+    if (this.humanIdx !== null && this.ais[this.humanIdx]) { this.ais[this.humanIdx].isHuman = true; this.ais[this.humanIdx].plan = null; }
   }
 
   _holdBallPos(playerIdx) {
@@ -194,6 +197,7 @@ export class SphereEngine {
       for (const th of [36, 30, 26, 20, 14]) { res = solve('lob', th); if (res) break; } // 44° bu kürede uzun hedefte kaçış hızını aşar
     }
     if (!res) res = solve('topspin', 24);
+    if (!res) res = solve('flat'); // en geniş menzil: düz (uzun hedeflerde topspin/slice çözülemezse)
     if (!res) res = solve('lob', 40);
     if (!res && errorMode === 'short') { // kısa hedef çözülemediyse: normal hedefe file hatası dene
       errorMode = 'net'; tgt = shot.targetDir; shotType = shot.shotType || 'flat';
@@ -334,9 +338,14 @@ export class SphereEngine {
     this._tickCount += 1;
     const c = this.court, R = c.Rc;
     for (const ai of this.ais) if (ai.swing > 0) ai.swing = Math.max(0, ai.swing - h);
+    // 1. ŞAHIS: insan oyuncunun hareketi/vuruşu bu kancadan sürülür (fazdan önce çağrılır; vuruş aynı tickte işlenir)
+    if (this.humanIdx !== null && this.hooks && typeof this.hooks.humanTick === 'function') {
+      try { this.hooks.humanTick(this, h); } catch (e) { /* denetleyici hatası simülasyonu bozmasın */ }
+    }
     const ph = this.phase;
     if (ph === PHASE_SETUP) {
       for (let i = 0; i < 2; i++) {
+        if (i === this.humanIdx) continue; // insan oyuncuyu humanTick yürütür (tuş yoksa otomatik olarak servis/karşılama yerine yürür)
         const tg = this.setupTargets[i], ai = this.ais[i];
         const ang = sphereAngleBetween(ai.dir, tg) * R;
         ai._moveToDir(this, tg, h, ang < 0.3);
@@ -355,8 +364,8 @@ export class SphereEngine {
     }
     if (ph === PHASE_SERVE) {
       const srv = this.match.server, rec = 1 - srv;
-      const aS = this.ais[srv].updateServe(this, h, true);
-      this.ais[rec].updateServe(this, h, false);
+      const aS = srv === this.humanIdx ? null : this.ais[srv].updateServe(this, h, true);
+      if (rec !== this.humanIdx) this.ais[rec].updateServe(this, h, false);
       if (aS) {
         if (aS.type === 'toss' && !this.serve.tossed) this._toss();
         else if (aS.type === 'hit') {
@@ -394,6 +403,7 @@ export class SphereEngine {
         this.predAbsT = this.time;
       }
       for (const ai of this.ais) {
+        if (ai.index === this.humanIdx) continue; // insan oyuncu: AI planı yok, vuruşu humanTick yapar
         const act = ai.updateRally(this, h);
         if (act && act.type === 'hit') {
           const ok = this.doHit(ai.index, act.shot);
@@ -404,7 +414,7 @@ export class SphereEngine {
       return;
     }
     if (ph === PHASE_POINT_OVER || ph === PHASE_GAME_OVER) {
-      for (const ai of this.ais) ai._moveToDir(this, c.homeDir(ai.index), h);
+      for (const ai of this.ais) { if (ai.index !== this.humanIdx) ai._moveToDir(this, c.homeDir(ai.index), h); }
       this.phaseT -= h;
       if (this.phaseT <= 0) {
         if (this.match.matchOver) { this.phase = PHASE_MATCH_OVER; return; }
@@ -413,7 +423,7 @@ export class SphereEngine {
       return;
     }
     // 'idle' / 'match_over': oyuncular eve döner
-    for (const ai of this.ais) ai._moveToDir(this, c.homeDir(ai.index), h);
+    for (const ai of this.ais) { if (ai.index !== this.humanIdx) ai._moveToDir(this, c.homeDir(ai.index), h); }
   }
 
   /** Motoru dtSim saniye ilerletir (içeride 1/120 s'lik sabit adımlar). */

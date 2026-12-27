@@ -63,8 +63,8 @@ export function drawHeatCanvas(canvas, engine, opts = {}) {
   g.strokeStyle = '#ffffff'; g.lineWidth = 2.4; g.beginPath(); g.moveTo(px(0), pz(-c.netHalfWidth)); g.lineTo(px(0), pz(c.netHalfWidth)); g.stroke();
   // etiketler
   g.fillStyle = 'rgba(200,220,245,0.75)'; g.font = '600 11px sans-serif';
-  g.textAlign = 'left'; g.fillText('ORBIT-1', px(-hl), pz(-hd) - 6);
-  g.textAlign = 'right'; g.fillText('ORBIT-2', px(hl), pz(-hd) - 6);
+  g.textAlign = 'left'; g.fillText(engine.match.names[0], px(-hl), pz(-hd) - 6);
+  g.textAlign = 'right'; g.fillText(engine.match.names[1], px(hl), pz(-hd) - 6);
   g.textAlign = 'left'; g.fillStyle = 'rgba(140,160,190,0.85)'; g.font = '10px monospace';
   g.fillText(TR(`Toplam sekme: ${heat.total}`, `Total bounces: ${heat.total}`), m.l, H - 10);
   g.textAlign = 'right';
@@ -167,10 +167,10 @@ export function buildTechnicalSvg(engine) {
   const winner = m.winner;
   const durS = (st.matchStartSim !== null && st.matchEndSim !== null) ? st.matchEndSim - st.matchStartSim : (engine.time - (engine.pointLog[0] ? 0 : 0));
   const durTxt = `${Math.floor(durS / 60)} ${TR('dk', 'min')} ${Math.round(durS % 60)} ${TR('sn', 's')}`;
-  const speedTxt = `${fmt(st.fastestShot.kmh, 4)} km/${TR('sa', 'h')}${st.fastestShot.by !== null ? ' · ' + (st.fastestShot.by === 0 ? 'ORBIT-1' : 'ORBIT-2') : ''}${st.fastestShot.shotType ? ' · ' + st.fastestShot.shotType : ''}`;
+  const speedTxt = `${fmt(st.fastestShot.kmh, 4)} km/${TR('sa', 'h')}${st.fastestShot.by !== null ? ' · ' + m.names[st.fastestShot.by] : ''}${st.fastestShot.shotType ? ' · ' + st.fastestShot.shotType : ''}`;
   const surfName = { hard: TR('Sert kort', 'Hard court'), regolith: TR('Ay regoliti', 'Regolith'), clay: TR('Toprak', 'Clay'), grass: TR('Çim', 'Grass'), energy: TR('Enerji zemin', 'Energy floor') }[engine.surface.id] || engine.surface.id;
   const rows = [
-    [TR('Kazanan', 'Winner'), winner === null ? '—' : (winner === 0 ? 'ORBIT-1' : 'ORBIT-2')],
+    [TR('Kazanan', 'Winner'), winner === null ? '—' : m.names[winner]],
     [TR('Skor (oyun)', 'Score (games)'), `${m.games[0]} – ${m.games[1]}`],
     [TR('Süre', 'Duration'), durTxt],
     [TR('Gezegen', 'Planet'), `${engine.planet.name} · ${engine.planet.rotationMode}`],
@@ -259,7 +259,7 @@ export function buildTechnicalDxf(engine) {
   const tx = hl + 4; let ty = hd;
   text('ANNOT', c.shape === 'sphere' ? 'OrbitTennis - TECHNICAL DRAWING (sphere surface unrolling)' : 'OrbitTennis - TECHNICAL DRAWING (top view)', tx, ty, 1.1); ty -= 1.8;
   const rows = [
-    `Winner: ${m.winner === null ? '-' : (m.winner === 0 ? 'ORBIT-1' : 'ORBIT-2')}  Games: ${m.games[0]}-${m.games[1]}`,
+    `Winner: ${m.winner === null ? '-' : m.names[m.winner]}  Games: ${m.games[0]}-${m.games[1]}`,
     `Planet: ${engine.planet.name} (${engine.planet.rotationMode})  g=${fmt(engine.g0, 5)} m/s2`,
     `Atmosphere: ${engine.phys.atmoOn ? 'rho0=' + fmt(engine.phys.rho0, 4) + ' kg/m3' : 'vacuum'}`,
     c.shape === 'sphere' ? `Court: SPHERE surface unrolling ${fmt(2 * hl, 5)} x ${fmt(2 * hs, 5)} m  R=${fmt(c.Rc, 4)} m  equatorial net ${fmt(c.netHeight, 3)} m  alpha=x/R beta=z/R` : `Court: ${fmt(2 * hl, 5)} x ${fmt(2 * hs, 5)} m  scale ${fmt(c.scale, 3)}x  net ${fmt(c.netCenter, 3)} m`,
@@ -271,8 +271,8 @@ export function buildTechnicalDxf(engine) {
     `Layers: COURT, PATHS, MARKERS, LABELS, ANNOT`,
   ];
   for (const r of rows) { text('LABELS', r, tx, ty, 0.55); ty -= 0.95; }
-  text('LABELS', 'ORBIT-1', -hl, -hd - 1.0, 0.8);
-  text('LABELS', 'ORBIT-2', hl - 3, -hd - 1.0, 0.8);
+  text('LABELS', m.names[0], -hl, -hd - 1.0, 0.8);
+  text('LABELS', m.names[1], hl - 3, -hd - 1.0, 0.8);
   pair(0, 'ENDSEC'); pair(0, 'EOF');
   return out.join('\n') + '\n';
 }
@@ -341,8 +341,8 @@ export function drawHeatCanvasSphere(canvas, engine, opts = {}) {
   g.strokeStyle = '#ffffff'; g.lineWidth = 2.6; g.beginPath(); g.moveTo(px(x0), py(0)); g.lineTo(px(x1), py(0)); g.stroke();
   // etiketler
   g.fillStyle = 'rgba(200,220,245,0.85)'; g.font = '600 11px sans-serif'; g.textAlign = 'left';
-  g.fillText('ORBIT-1 ▲', px(x0), py(y0) - 8);
-  g.textAlign = 'right'; g.fillText('ORBIT-2 ▼', px(x1), py(y1) + 16);
+  g.fillText(`${engine.match.names[0]} ▲`, px(x0), py(y0) - 8);
+  g.textAlign = 'right'; g.fillText(`${engine.match.names[1]} ▼`, px(x1), py(y1) + 16);
   g.font = '10px monospace'; g.fillStyle = 'rgba(140,160,190,0.85)';
   g.fillText(TR('β (boylam) → · α (enlem) ↓ · kesim ±180°', 'β (longitude) → · α (latitude) ↓ · seam ±180°'), px(x1), py(y0) - 8);
   g.textAlign = 'left'; g.fillStyle = 'rgba(140,160,190,0.85)'; g.font = '10px monospace';
@@ -430,8 +430,8 @@ export function buildSphereTechnicalSvg(engine) {
   out.push(`<line x1="${sx}" y1="${py(0).toFixed(2)}" x2="${sx}" y2="${py(c.serviceLine).toFixed(2)}" stroke="#333" stroke-width="0.8" marker-start="url(#arr)" marker-end="url(#arr)"/>`);
   out.push(`<text x="${(sx - 6).toFixed(2)}" y="${((py(0) + py(c.serviceLine)) / 2 + 3).toFixed(2)}" text-anchor="end" font-size="10" fill="#222">${fmt(c.serviceLine, 4)} m</text>`);
   out.push(`<text x="${(L + 6).toFixed(2)}" y="${(py(0) - 6).toFixed(2)}" font-size="10.5" fill="#111">${TR('FİLE · ekvator halkası', 'NET · equatorial ring')} · ${fmt(c.netHeight, 3)} m</text>`);
-  out.push(`<text x="${L.toFixed(2)}" y="${(T - 6).toFixed(2)}" font-size="11" font-weight="bold" fill="#111">ORBIT-1 ${TR('yarımküresi', 'hemisphere')}</text>`);
-  out.push(`<text x="${L.toFixed(2)}" y="${(B + 28).toFixed(2)}" font-size="11" font-weight="bold" fill="#111">ORBIT-2 ${TR('yarımküresi', 'hemisphere')}</text>`);
+  out.push(`<text x="${L.toFixed(2)}" y="${(T - 6).toFixed(2)}" font-size="11" font-weight="bold" fill="#111">${esc(m.names[0])} ${TR('yarımküresi', 'hemisphere')}</text>`);
+  out.push(`<text x="${L.toFixed(2)}" y="${(B + 28).toFixed(2)}" font-size="11" font-weight="bold" fill="#111">${esc(m.names[1])} ${TR('yarımküresi', 'hemisphere')}</text>`);
   const barM = 5; const barPx = barM * sc; const bx = left + 13, by = bottom - 22;
   out.push(`<line x1="${bx}" y1="${by}" x2="${(bx + barPx).toFixed(2)}" y2="${by}" stroke="#111" stroke-width="2"/><line x1="${bx}" y1="${by - 4}" x2="${bx}" y2="${by + 4}" stroke="#111" stroke-width="1.3"/><line x1="${(bx + barPx).toFixed(2)}" y1="${by - 4}" x2="${(bx + barPx).toFixed(2)}" y2="${by + 4}" stroke="#111" stroke-width="1.3"/>`);
   out.push(`<text x="${(bx + barPx / 2).toFixed(2)}" y="${by - 6}" text-anchor="middle" font-size="10" fill="#111">${TR('Ölçek', 'Scale')}: ${barM} m</text>`);
@@ -446,10 +446,10 @@ export function buildSphereTechnicalSvg(engine) {
   const winner = m.winner;
   const durS = (st.matchStartSim !== null && st.matchEndSim !== null) ? st.matchEndSim - st.matchStartSim : engine.time;
   const durTxt = `${Math.floor(durS / 60)} ${TR('dk', 'min')} ${Math.round(durS % 60)} ${TR('sn', 's')}`;
-  const speedTxt = `${fmt(st.fastestShot.kmh, 4)} km/${TR('sa', 'h')}${st.fastestShot.by !== null ? ' · ' + (st.fastestShot.by === 0 ? 'ORBIT-1' : 'ORBIT-2') : ''}${st.fastestShot.shotType ? ' · ' + st.fastestShot.shotType : ''}`;
+  const speedTxt = `${fmt(st.fastestShot.kmh, 4)} km/${TR('sa', 'h')}${st.fastestShot.by !== null ? ' · ' + m.names[st.fastestShot.by] : ''}${st.fastestShot.shotType ? ' · ' + st.fastestShot.shotType : ''}`;
   const surfName = { hard: TR('Sert kort', 'Hard court'), regolith: TR('Ay regoliti', 'Regolith'), clay: TR('Toprak', 'Clay'), grass: TR('Çim', 'Grass'), energy: TR('Enerji zemin', 'Energy floor') }[engine.surface.id] || engine.surface.id;
   const rows = [
-    [TR('Kazanan', 'Winner'), winner === null ? '—' : (winner === 0 ? 'ORBIT-1' : 'ORBIT-2')],
+    [TR('Kazanan', 'Winner'), winner === null ? '—' : m.names[winner]],
     [TR('Skor (oyun)', 'Score (games)'), `${m.games[0]} – ${m.games[1]}`],
     [TR('Süre', 'Duration'), durTxt],
     [TR('Gezegen', 'Planet'), `${engine.planet.name} · ${engine.planet.rotationMode}`],
@@ -481,7 +481,7 @@ export function buildSphereTechnicalSvg(engine) {
   const notes = [
     TR('Notlar:', 'Notes:'),
     TR('• Küre yüzeyi dünya haritası: x=R·β, y=R·α.', '• Sphere-surface world map: x=R·β, y=R·α.'),
-    TR('• Üst yarı ORBIT-1, alt yarı ORBIT-2 yarımküresi.', '• Upper half: ORBIT-1 hemisphere, lower half: ORBIT-2.'),
+    TR(`• Üst yarı ${m.names[0]}, alt yarı ${m.names[1]} yarımküresi.`, `• Upper half: ${m.names[0]} hemisphere, lower half: ${m.names[1]}.`),
     TR('• Orta yatay çizgi: ekvator file halkası (360°).', '• Middle horizontal line: equatorial net ring (360°).'),
     TR('• Sol/sağ kenar kesimdir (β=±180°), aynı meridyen.', '• Left/right edges are the seam (β=±180°), same meridian.'),
     TR('• Renk: sayıyı kazanan (mavi P1, turuncu P2).', '• Colour: point winner (blue P1, orange P2).'),
@@ -539,11 +539,11 @@ export function buildSphereTechnicalDxf(engine) {
   const tx = U + 4; let ty = V;
   text('ANNOT', 'OrbitTennis - WHOLE PLANET SPHERE court (surface world map)', tx, ty, 1.1); ty -= 1.8;
   const rows = [
-    `Winner: ${m.winner === null ? '-' : (m.winner === 0 ? 'ORBIT-1' : 'ORBIT-2')}  Games: ${m.games[0]}-${m.games[1]}`,
+    `Winner: ${m.winner === null ? '-' : m.names[m.winner]}  Games: ${m.games[0]}-${m.games[1]}`,
     `Planet: ${engine.planet.name} (${engine.planet.rotationMode})  g=${fmt(engine.g0, 5)} m/s2`,
     `Atmosphere: ${engine.phys.atmoOn ? 'rho0=' + fmt(engine.phys.rho0, 4) + ' kg/m3' : 'vacuum'}`,
     `Court: WHOLE PLANET SPHERE  R=${fmt(R, 4)} m  area 4*pi*R^2=${fmt(4 * Math.PI * R * R, 5)} m2  equatorial net ${fmt(c.netHeight, 3)} m  service arc ${fmt(c.serviceLine, 4)} m`,
-    `Map: X = R*beta (longitude, +-pi*R = +-${fmt(U, 5)} m)  Y = -R*alpha (latitude, + = ORBIT-1, - = ORBIT-2 hemisphere)`,
+    `Map: X = R*beta (longitude, +-pi*R = +-${fmt(U, 5)} m)  Y = -R*alpha (latitude, + = ${m.names[0]}, - = ${m.names[1]} hemisphere)`,
     `Seam: X = +-${fmt(U, 5)} m (beta = +-180 deg)   Net: Y = 0 (equator ring)`,
     `Surface: ${engine.surface.id}  e=${fmt(engine.surface.e, 3)}  mu=${fmt(engine.surface.mu, 3)}`,
     `Points: ${m.history.length}  Hits: ${st.totalHits}  Winners: ${st.winners[0]}/${st.winners[1]}`,
@@ -553,8 +553,8 @@ export function buildSphereTechnicalDxf(engine) {
     `Layers: COURT, PATHS, MARKERS, LABELS, ANNOT`,
   ];
   for (const r of rows) { text('LABELS', r, tx, ty, 0.55); ty -= 0.95; }
-  text('LABELS', 'ORBIT-1 hemisphere (alpha<0)', -U, V + 0.8, 0.8);
-  text('LABELS', 'ORBIT-2 hemisphere (alpha>0)', -U, -V - 1.6, 0.8);
+  text('LABELS', `${m.names[0]} hemisphere (alpha<0)`, -U, V + 0.8, 0.8);
+  text('LABELS', `${m.names[1]} hemisphere (alpha>0)`, -U, -V - 1.6, 0.8);
   pair(0, 'ENDSEC'); pair(0, 'EOF');
   return out.join('\n') + '\n';
 }

@@ -614,3 +614,51 @@ test('küre ayarları: Dünya çekimi ve özel R/file motoru değiştirir; antre
   assert.equal(ses2.results.length, 4);
   void marks;
 });
+
+
+test('1. şahıs (insan) modu: SphereEngine(human:0) ORBIT-1 için AI çalıştırmaz; insan kancası servis atar, AI karşılık verir', () => {
+  const s = defaultSettings(); s.match.gamesToWin = 1; s.replay.auto = false;
+  let humanHits = 0, serveHits = 0, aiHits = 0, tossDone = false, aimT = 0;
+  const eng = new SphereEngine(s, {
+    human: 0, names: ['SEN', 'ORBIT-2'],
+    hooks: {
+      onEvent: (e) => {
+        if (e.type === 'hit') { if (e.player === 0) { humanHits++; if (e.serve) serveHits++; } else aiHits++; }
+      },
+      humanTick: (engine, h) => {
+        aimT -= h;
+        const ai = engine.ais[0];
+        if (engine.phase === 'setup') { tossDone = false; return; } // her sayıda yeniden servis atılır
+        if (engine.phase === 'serve' && engine.match.server === 0) {
+          if (!engine.serve.tossed) { if (!tossDone) { engine._toss(); tossDone = true; } return; }
+          const st = engine.ball.state, r = Math.hypot(st.pos[0], st.pos[1], st.pos[2]), up = st.pos.map((v) => v / r);
+          const radialV = st.vel[0] * up[0] + st.vel[1] * up[1] + st.vel[2] * up[2];
+          if (!engine.serve.hit && radialV < 0 && ai.inReach(st.pos)) engine.doHit(0, { shotType: 'topspin', targetDir: sphereDir(22 * DEG, 0), thetaDeg: 13 }, { serve: true });
+        } else if (engine.phase === 'rally') {
+          // senaryolu "insan": top kendi yarımküresinde ve vurulabilirken topa doğru koşar, erişince sabit bir noktaya vurur
+          const bp = engine.ball.state.pos;
+          if (engine.ball.active && bp[0] < 0 && engine.match.canHit(0)) {
+            if (!ai.inReach(bp)) ai._moveToDir(engine, bp, h);
+            else if (aimT <= 0) { aimT = 0.25; engine.doHit(0, { shotType: 'flat', targetDir: sphereDir(25 * DEG, 30 * DEG) }); }
+          }
+        }
+      },
+    },
+  });
+  assert.equal(eng.humanIdx, 0); assert.equal(eng.ais[0].isHuman, true); assert.equal(eng.ais[1].isHuman, undefined);
+  assert.deepEqual(eng.match.names, ['SEN', 'ORBIT-2']);
+  // kurulum: AI insan oyuncuyu yürütmez (kanca hareket ettirmedikçe insan yerinde kalır)
+  const p0 = [...eng.ais[0].pos3];
+  eng.update(0.25);
+  assert.ok(Math.hypot(eng.ais[0].pos3[0] - p0[0], eng.ais[0].pos3[1] - p0[1], eng.ais[0].pos3[2] - p0[2]) < 1e-9, 'AI insan oyuncuyu hareket ettirmemeli');
+  let g = 0; while (g++ < 4200 && humanHits < 2) eng.update(1 / 60);
+  assert.ok(serveHits >= 1, 'insan servisi atılmalı (otomatik AI servisi yok; yalnız insan kancası atar)');
+  assert.ok(humanHits >= 2, 'insan rallide de vurmalı: ' + humanHits);
+  assert.ok(aiHits >= 1, 'rakip AI karşılık vermeli: ' + aiHits);
+  assert.equal(eng.ais[0].counters.plans, 0, 'insan oyuncu için AI planı üretilmez');
+  assert.ok(eng.ais[1].counters.plans >= 1, 'rakip AI normal oynar');
+  assert.ok(eng.hitSerial >= 3);
+  for (const v of eng.ball.state.pos) assert.ok(Number.isFinite(v), 'top konumu NaN değil');
+  // AI vs AI modunda insan kancası yoktur: humanIdx null, iki taraf da AI
+  const engAI = new SphereEngine(s, { seed: 5 }); assert.equal(engAI.humanIdx, null); assert.equal(engAI.ais[0].isHuman, undefined);
+});

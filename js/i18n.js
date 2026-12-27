@@ -4,6 +4,8 @@ export const I18N = {
   appName: ['OrbitTennis', 'OrbitTennis'],
   tagline: ['Geleceğin Tenisi · OrbitCAD çekirdeğiyle', 'Future Tennis · powered by the OrbitCAD core'],
   btnStart: ['Maçı Başlat', 'Start Match'],
+  btnPlayHuman: ['🎮 1. Şahıs Oyna — AI\'ya Karşı', '🎮 Play First-Person — vs AI'],
+  youName: ['SEN', 'YOU'],
   btnTraining: ['AI Eğitimi', 'AI Training'],
   btnSettings: ['Ayarlar', 'Settings'],
   btnRules: ['Kurallar & Düşünce Deneyi', 'Rules & Thought Experiment'],
@@ -170,6 +172,13 @@ export const I18N = {
   camFollow: ['Top takibi', 'Ball follow'],
   camTop: ['Tepeden CAD', 'Top-down CAD'],
   camAuto: ['Sinematik', 'Cinematic'],
+  camFps: ['1. Şahıs (FPS)', 'First-person (FPS)'],
+  hpLegend: ['WASD: koş · Fare: nişan al · TIK / Boşluk: vur · 1–5 / tekerlek: vuruş tipi · C: kamera · R: tekrar · Esc: fareyi bırak', 'WASD: move · Mouse: aim · CLICK / Space: hit · 1–5 / wheel: shot type · C: camera · R: replay · Esc: release mouse'],
+  hpClickToLock: ['Fareyi kilitlemek ve oynamak için ekrana TIKLA', 'CLICK the screen to lock the mouse and play'],
+  hpServe: ['SERVİS: TIKLA / Boşluk — top havaya atılır ve düşerken vurulur', 'SERVE: CLICK / Space — the ball is tossed and hit as it drops'],
+  hpPaused: ['DURAKLATILDI — devam için ekrana tıkla (Esc fareyi bırakır)', 'PAUSED — click the screen to resume (Esc releases the mouse)'],
+  hpShotLabel: ['Vuruş', 'Shot'],
+  hpAimBad: ['Hedef kendi yarımkürende (radarda kırmızı) — fareyi YUKARI hareket ettir: daha derine, rakip yarımküreye nişan alırsın', 'Target is on your own hemisphere (red on radar) — move the mouse UP to aim deeper into the opponent\'s hemisphere'],
   replayBadge: ['TEKRAR OYNATILIYOR', 'REPLAYING'],
   replayHint: ['0.6× ağır çekim · Atla: Esc', '0.6× slow motion · Skip: Esc'],
   pausedBadge: ['DURAKLATILDI', 'PAUSED'],
@@ -267,6 +276,8 @@ export const I18N = {
     <p>Tam tenis puanlaması: 0–15–30–40, avantaj/deuce; bir oyun en az 4 sayı ve 2 farkla kazanılır. Servis her oyunda el değiştirir. Maç: <b>ilk 4 oyunu</b> alan kazanır (ayarlardan değiştirilebilir).</p>
     <h3>Robotlar ve AI eğitimi</h3>
     <p>İki robot (ORBIT-1 turkuaz, ORBIT-2 turuncu) manyetik ayakkabılarla kendi yarımkürelerinde (kutba kadar) koşar; topun geleceğini fizik motoruyla öngörür, 5 vuruştan birini seçer (düz, topspin, slice, lob, smaç) ve rakip yarımkürede açık bir hedefi vuruş çözücüyle hesaplar. <b>AI Eğitimi</b> ekranında rakip yarımküredeki hedef bölgelere yapılan antrenmanlar XP kazandırır; seviye arttıkça nişan hatası, tepki süresi ve hata oranı azalır. Isı haritası topun yüzeye değdiği noktaları, teknik çizim ise tüm sayıların 2B dünya haritası izdüşümünü gösterir.</p>
+    <h3>1. Şahıs (AI vs İnsan)</h3>
+    <p>Menüdeki <b>1. Şahıs Oyna — AI'ya Karşı</b> ile ORBIT-1'i sen yönetirsin (rakipte eğitimli ORBIT-2 AI'si oynar; zorluk ayarlardan gelir). <b>WASD</b> (veya oklar) ile kendi yarımkürende koşarsın, <b>fareyle</b> nişan alırsın (işaretçi kilitlenir; Esc bırakır, ekrana tıklayınca yeniden kilitlenir). Ekranın ortasındaki nişangâhın yüzeyde gösterdiği halka hedefindir: <b>yeşil</b> = rakip yarımküre (geçerli), <b>kırmızı</b> = geçersiz; gökyüzüne bakarsan hedef ufukta aynı yönde seçilir. <b>Sol tık / Boşluk</b> ile vurursun (top erişimde değilse 0.30 s'lik erken vuruş penceresi devreye girer). <b>1–5</b>, Q/E veya fare tekerleği ile vuruş tipini seçersin: düz, topspin, slice, lob, smaç. Servis sende iken tıklaman topu havaya atar; düşerken uygun anda otomatik vurulur. Top yalnızca erişim alanındayken (yaklaşık 1.6 m yan, 3.2 m yüksek) vurulabilir; HUD'daki güç/hız ayarı insan modunda kilitlidir.</p>
     <h3>Kamera ve ipuçları</h3>
     <p>Varsayılan kamera serbest orbit: fareyle (veya tek parmakla) gezegenin her yönüne döndür — üstten, alttan, arkadan ve yanlardan —, tekerlekle (iki parmakla) yüzeye yakınlaş, sağ tıkla (iki parmak sürükle) kaydır; çift tıkla görünümü sıfırla. Kamera gezegen merkezi etrafında döner, dikey sınır yoktur. Üstteki düğmelerle kamera, oynatma hızı (0.5×–8×), tahmin çizgisi, izler, ısı haritası, ses ve tekrar oynatma denetlenir. Sayı bitince son ralli otomatik olarak ağır çekimde tekrarlanır (Atla: Esc). Boşluk: duraklat; C: kamera; R: son sayıyı tekrar oynat.</p>
     <h3>Lisans</h3>
@@ -287,6 +298,8 @@ export const I18N = {
     <p>Full tennis scoring: 0–15–30–40, advantage/deuce; a game needs at least 4 points and a 2-point lead. Serve alternates every game. The match goes to the <b>first 4 games</b> (adjustable in settings).</p>
     <h3>Robots and AI training</h3>
     <p>Two robots (ORBIT-1 cyan, ORBIT-2 orange) run on magnetic shoes anywhere on their own hemisphere (up to the pole); they predict the ball with the physics engine, pick one of 5 shots (flat, topspin, slice, lob, smash) and solve an open target on the opponent's hemisphere with the shot solver. In the <b>AI Training</b> screen, drills at target zones on the opponent hemisphere earn XP; as the level rises, aim error, reaction time and error rate drop. The heatmap shows where the ball touched the ground; the technical drawing plots every point on a 2D world map of the sphere.</p>
+    <h3>First-person (AI vs Human)</h3>
+    <p>With <b>Play First-Person — vs AI</b> in the menu you control ORBIT-1 (the trained ORBIT-2 AI plays against you; difficulty comes from settings). <b>WASD</b> (or arrows) runs you across your hemisphere, the <b>mouse</b> aims (the pointer is locked; Esc releases it, click the screen to re-lock). The ring shown on the surface at the crosshair is your target: <b>green</b> = opponent hemisphere (valid), <b>red</b> = invalid; if you look at the sky the target is chosen on the horizon in the same direction. <b>Left click / Space</b> swings (if the ball is not yet in reach a 0.30 s early-swing window applies). Pick the shot type with <b>1–5</b>, Q/E or the mouse wheel: flat, topspin, slice, lob, smash. When you serve, clicking tosses the ball and it is hit automatically as it drops. The ball can only be hit within reach (~1.6 m sideways, 3.2 m high); the HUD speed control is locked in human mode.</p>
     <h3>Camera and tips</h3>
     <p>Default camera is free orbit: drag with the mouse (or one finger) to rotate to any side of the planet — from above, below, behind and the sides —, wheel (or two fingers) to zoom in to the surface, right-drag (or two-finger drag) to pan; double-click to reset the view. The camera orbits the planet's centre with no vertical limit. The HUD switches camera, playback speed (0.5×–8×), prediction line, trails, heatmap, sound and replay. After each point the last rally is replayed in slow motion (Skip: Esc). Space: pause; C: camera; R: replay last point.</p>
     <h3>License</h3>
@@ -319,7 +332,7 @@ export const REASON_KEY = {
   leftArenaOut: 'reasonLeftArenaOut', leftArenaAfter: 'reasonLeftArenaAfter',
 };
 export const CONIC_KEY = { circular: 'conicCircular', elliptic: 'conicElliptic', parabolic: 'conicParabolic', hyperbolic: 'conicHyperbolic', radial: 'conicRadial' };
-export const CAMERA_KEY = { orbit: 'camOrbit', broadcast: 'camBroadcast', follow: 'camFollow', top: 'camTop', auto: 'camAuto' };
+export const CAMERA_KEY = { fps: 'camFps', orbit: 'camOrbit', broadcast: 'camBroadcast', follow: 'camFollow', top: 'camTop', auto: 'camAuto' };
 
 const PLANET_EN = {
   moon: 'Moon', earth: 'Earth', mars: 'Mars', mercury: 'Mercury', venus: 'Venus', jupiter: 'Jupiter', saturn: 'Saturn',

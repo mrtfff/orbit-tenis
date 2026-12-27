@@ -35,6 +35,7 @@ export class Scene3D {
     this._heatVisible = false;
     this.shape = 'flat'; this._idleDirs = null; this._idleFlat = null;
     this._sphereAtmo = null; this._matNet = null;
+    this.fps = { dir: [0, 0, 1], yaw: 0, pitch: 0, eye: 1.52, side: -1 }; // 1. şahıs kamera durumu (HumanController besler)
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -97,7 +98,7 @@ export class Scene3D {
     disposeGroup(this.worldGroup); disposeGroup(this.dynamicGroup);
     while (this.worldGroup.children.length) this.worldGroup.remove(this.worldGroup.children[0]);
     while (this.dynamicGroup.children.length) this.dynamicGroup.remove(this.dynamicGroup.children[0]);
-    this.T = { ball: null, robots: [], trajLine: null, predLine: null, predRing: null, predDot: null, bounceGroup: null, targetGroup: null, heatPlane: null };
+    this.T = { ball: null, robots: [], trajLine: null, predLine: null, predRing: null, predDot: null, bounceGroup: null, targetGroup: null, heatPlane: null, aimRing: null, aimDot: null };
     this._idleDirs = null; this._idleFlat = null; this._predCap = 90;
     this._lastBounceCount = -1; this._lastPredKey = '';
   }
@@ -344,6 +345,11 @@ export class Scene3D {
     // ısı haritası: tüm gezegen kabuğu (equirect doku app'ten gelir; aynı uv eşlemesi)
     const heat = new THREE.Mesh(this._sphereGridGeometry(Rc + 0.04, -Math.PI / 2, Math.PI / 2, -Math.PI, Math.PI, 96, 64, 0, (u, v) => [u, 1 - v]), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.92, depthWrite: false, side: THREE.DoubleSide }));
     heat.visible = false; heat.renderOrder = 1; this.dynamicGroup.add(heat); this.T.heatPlane = heat;
+    // 1. şahıs nişan işareti (hedef halkası; yeşil = rakip yarımküre, kırmızı = geçersiz)
+    const aimRing = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.66, 44), new THREE.MeshBasicMaterial({ color: 0x45d483, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false }));
+    aimRing.visible = false; this.dynamicGroup.add(aimRing); this.T.aimRing = aimRing;
+    const aimDot = new THREE.Mesh(new THREE.CircleGeometry(0.14, 18), new THREE.MeshBasicMaterial({ color: 0x45d483, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false }));
+    aimDot.visible = false; this.dynamicGroup.add(aimDot); this.T.aimDot = aimDot;
     this.T.targetGroup = new THREE.Group(); this.T.targetGroup.visible = false; this.dynamicGroup.add(this.T.targetGroup);
   }
 
@@ -578,7 +584,7 @@ export class Scene3D {
     g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
     const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.85 }));
     glow.scale.setScalar(1.1); ball.add(glow);
-    this.T.ball = ball;
+    this.T.ball = ball; this.T.ballGlow = glow;
   }
 
   _buildDynamicHelpers(court) {
@@ -662,6 +668,8 @@ export class Scene3D {
   updateFrame(data) {
     const T = this.T; if (!T.ball) return;
     if (data.ball) { T.ball.visible = true; T.ball.position.set(data.ball[0], data.ball[1], data.ball[2]); } else T.ball.visible = false;
+    // 1. şahısta top göz hizasına çok yaklaşınca parlama halesi kapatılır (uzaktaki top halesiyle daha kolay görünür)
+    if (T.ballGlow) T.ballGlow.visible = !(data.fps && T.ball.visible && T.ball.position.distanceTo(this.camera.position) < 2.4);
     // robotlar
     if (data.robots) {
       for (let i = 0; i < T.robots.length && i < data.robots.length; i++) {
@@ -810,6 +818,8 @@ export class Scene3D {
     const prev = this.cameraMode;
     if (prev === 'orbit' && mode !== 'orbit') this._orbitSaved = { pos: this.camera.position.clone(), target: this.controls.target.clone() };
     this.cameraMode = mode;
+    const wantFov = mode === 'fps' ? 68 : 45; // 1. şahısta daha geniş görüş
+    if (this.camera.fov !== wantFov) { this.camera.fov = wantFov; this.camera.updateProjectionMatrix(); }
     this.controls.enabled = mode === 'orbit';
     if (mode === 'orbit') {
       this.camera.up.set(0, 1, 0);
@@ -865,10 +875,45 @@ export class Scene3D {
     this.controls.target.x += (tx - this.controls.target.x) * k; this.controls.target.y += (ty - this.controls.target.y) * k; this.controls.target.z += (tz - this.controls.target.z) * k;
     cam.lookAt(this.controls.target);
   }
+  // ------------------------------------------------------------------ 1. ŞAHIS kamerası (AI vs İnsan)
+  setFpsState(dir, yaw, pitch, eye = 1.52, side = -1) { this.fps.dir = dir; this.fps.yaw = yaw; this.fps.pitch = pitch; this.fps.eye = eye; this.fps.side = side; }
+  /** Nişan hedefi işareti: yüzeye teğet halka + nokta (dir = hedef yönü, valid = rakip yarımkürede mi?). */
+  setAimTarget(dir, valid = true) {
+    const ring = this.T.aimRing, dot = this.T.aimDot; if (!ring || !dot || !this.court) return;
+    const rad = this.court.Rc + 0.09, col = valid ? 0x45d483 : 0xf87171;
+    const q = new THREE.Quaternion().setFromUnitVectors(_Z, _v1.set(dir[0], dir[1], dir[2]).clone());
+    ring.visible = true; dot.visible = true;
+    ring.quaternion.copy(q); dot.quaternion.copy(q);
+    ring.position.set(dir[0] * rad, dir[1] * rad, dir[2] * rad);
+    dot.position.set(dir[0] * (rad + 0.02), dir[1] * (rad + 0.02), dir[2] * (rad + 0.02));
+    ring.material.color.setHex(col); dot.material.color.setHex(col);
+  }
+  clearAim() { if (this.T.aimRing) this.T.aimRing.visible = false; if (this.T.aimDot) this.T.aimDot.visible = false; }
+  /** Kamerayı oyuncunun gözünden (radyal + eye) yaw/pitch yönüne yerleştirir; yukarı = radyal. */
+  _applyFpsCamera() {
+    const c = this.court; if (!c || c.shape !== 'sphere') return;
+    const f = this.fps, d = f.dir, R = c.Rc;
+    const ang = sphereAngles(d), fr = c.frame(ang.alpha, ang.beta);
+    const n = new THREE.Vector3(d[0], d[1], d[2]);
+    const toNet = f.side < 0 ? 1 : -1;
+    const f0 = new THREE.Vector3(fr.eAlpha[0] * toNet, fr.eAlpha[1] * toNet, fr.eAlpha[2] * toNet);
+    const r0 = new THREE.Vector3().crossVectors(f0, n); // sağ = ileri × yukarı
+    const cy = Math.cos(f.yaw), sy = Math.sin(f.yaw);
+    const fwd = new THREE.Vector3().addScaledVector(f0, cy).addScaledVector(r0, sy);
+    const cp = Math.cos(f.pitch), sp = Math.sin(f.pitch);
+    const view = new THREE.Vector3().addScaledVector(fwd, cp).addScaledVector(n, sp);
+    this.camera.position.set(d[0] * (R + f.eye), d[1] * (R + f.eye), d[2] * (R + f.eye));
+    const Zc = view.clone().negate();
+    const Xc = new THREE.Vector3().crossVectors(view, n).normalize();
+    const Yc = new THREE.Vector3().crossVectors(Zc, Xc).normalize();
+    _m4.makeBasis(Xc, Yc, Zc);
+    this.camera.quaternion.setFromRotationMatrix(_m4);
+  }
   /** dt: gerçek saniye; ballPos: [x,y,z] (odak için). */
   updateCamera(dt, ballPos = [0, 1, 0]) {
     this.clock += dt;
     const mode = this.cameraMode; const c = this.court; if (!c) return;
+    if (mode === 'fps') { this._applyFpsCamera(); return; }
     if (mode === 'orbit') { this.controls.update(); return; }
     if (mode === 'top') { this._fitOrtho(); return; }
     if (this.shape === 'sphere') { this._updateCameraSphere(dt, ballPos); return; }

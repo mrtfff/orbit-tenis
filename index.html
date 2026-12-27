@@ -39,6 +39,7 @@
       <div class="setup-card" id="menuSetup"></div>
       <div class="menu-actions">
         <button class="btn btn-primary btn-big" id="btnStartMatch" type="button" data-i18n="btnStart"></button>
+        <button class="btn btn-human btn-big" id="btnStartHuman" type="button" data-i18n="btnPlayHuman"></button>
         <button class="btn" id="btnOpenTraining" type="button" data-i18n="btnTraining"></button>
         <button class="btn" id="btnOpenSettings" type="button" data-i18n="btnSettings"></button>
         <button class="btn" id="btnOpenRules" type="button" data-i18n="btnRules"></button>
@@ -222,6 +223,14 @@
       <button class="btn btn-mini" id="btnGameMenu" type="button" data-i18n="btnMenu"></button>
     </div>
     <div class="toast" id="toast" hidden></div>
+    <!-- 1. ŞAHIS katmanı (yalnızca AI vs İnsan maçında görünür): nişangâh, bağlam ipucu, kontroller, vuruş çipleri -->
+    <div class="fps-layer" id="fpsLayer" aria-hidden="true">
+      <div class="fps-crosshair" id="fpsCrosshair"></div>
+      <div class="fps-prompt hidden" id="fpsPrompt"></div>
+      <div class="fps-shots"><span class="fps-shots-label" data-i18n="hpShotLabel"></span><span id="fpsShots"></span></div>
+      <canvas class="fps-radar" id="fpsRadar" width="520" height="280" aria-hidden="true"></canvas>
+      <div class="fps-help"><span data-i18n="hpLegend"></span></div>
+    </div>
   </section>
 
   <!-- ============ ANTRENMAN HUD ============ -->

@@ -20,6 +20,8 @@ tenisçi (**ORBIT-1** ve **ORBIT-2**) manyetik ayakkabılarla zıt yarımkürele
 > Tek sayfalık, tamamen çevrimdışı çalışan bir web uygulaması (saf JS ES modülleri + Three.js + WebAudio).
 > Arayüz iki dilli (TR/EN), tema "Minimal CAD" (koyu zemin, turkuaz/turuncu, teknik çizim estetiği).
 
+**Canlı oyna (GitHub Pages):** <https://mrtfff.github.io/orbit-tenis/> — ya da yerelde `python3 -m http.server 8090`.
+
 ## Çalıştırma
 
 ```bash
@@ -78,6 +80,18 @@ python3 -m http.server 8090
   6. Gezegenden kaçan top (bkz. yukarıdaki enerji kuralı) aut; yörüngede asılı kalan top (32 s) oyun dışı.
 - **Sayı sonu otomatik tekrar**: son ralli 0.6× ağır çekimde (son ~2.8 s) oynatılır; `Atla` / `Esc`. Ayarlardan kapatılabilir;
   HUD'daki "Tekrar" veya `R` ile son sayı istenildiğinde de oynatılabilir.
+
+### 1. Şahıs (AI vs İnsan)
+- Menüdeki **🎮 1. Şahıs Oyna — AI'ya Karşı** butonu ORBIT-1'i sana verir (adın **SEN**; karşıda eğitimli ORBIT-2 AI'si, zorluk ayarlardan gelir). Küre motoru `SphereEngine` `human: 0` ile açılır: AI bu oyuncu için plan/vuruş üretmez, her tick'te `hooks.humanTick` → `HumanController.tick` çağrılır (`js/engine_sphere.js`, `js/human.js`).
+- **Kamera:** gerçek birinci şahıs — göz oyuncunun radyal yönünde 1.52 m yukarıda, yukarı = radyal, FOV 68°, kendi robotun gizli. `WASD` / oklarla yüzeyde 5.3 m/s koşarsın (manyetik ayakkabı; kendi yarımkürene kırpılır, file bölgesine giremezsin). Hız seçici insan modunda 1×'e kilitlidir.
+- **Fare:** ekrana tıkla → işaretçi kilitlenir; fare sağa/sola döndürür (yaw), yukarı/aşağı bakar (pitch ±66°). `Esc` kilidi bırakır, tıklayınca yeniden kilitlenir. İlk tık yalnızca kilidi alır; kilitliyken sol tık = vuruş.
+- **Nişan (yaw + pitch → yüzeyde hedef):** ufkun altına bakarsan nişangâh ışınının kestiği görünür yüzey (kısa top); ufuk ve üstünde **yukarı baktıkça daha derin** — yay = ufuk + (pitch + ufuk)·2.6, yatayda ~80°, +15°'de ~128°, en fazla **140°** (tüm vuruş tipleri güvenle çözülür). Hedef rakip yarımküredeyse **yeşil**, değilse **kırmızı**; geçersiz nişanda vuruş yapılmaz (ipucu: "fareyi yukarı hareket ettir").
+- **Vuruş:** Sol tık / `Boşluk` — top erişimdeyse (≈1.6 m yan, 3.2 m yüksek) anında, değilse **0.30 s erken vuruş penceresi** (top erişime girince otomatik vurulur). `1–5`, `Q/E` veya fare tekerleği vuruş tipini değiştirir: Düz, Topspin, Slice, Lob, Smaç (uzun mesafede lob otomatik alçak açıya iner). Yetersiz çözümde 0.35 s bekleme (her tick'te çözücü zorlanmaz).
+- **Servis (insan servis atıyorsa):** tıkla → top havaya atılır, düşerken uygun anda otomatik vurulur (topspin 13° / düz 12°). Kaçırılırsa top düşer, motor yeniden atışa döner.
+- **HUD:** nişangâh, bağlam ipucu (servis / fare kilidi / geçersiz nişan / duraklatıldı), sol üstte **VURUŞ** çipleri, sol altta kontrol legendi ve **radar** — küçük gezegende ufuk yalnızca ~7 m uzakta olduğundan rakip ve file çoğu zaman ufkun ötesindedir; radar dünya haritası olarak (β yatay, α dikey; üst SEN) topu, tahmin yolunu, ilk sekme halkasını (yeşil/kırmızı), iki oyuncuyu, file çizgisini ve nişan hedefini (kesikli çizgi + halka) gösterir. 3B'de tahmin çizgisi, yaklaşan top (parlama halesi 2.4 m'den uzakta görünür) ve yakındaki hedeflerde nişan halkası çizilir.
+- **Tekrar:** insan modunda sayı sonu tekrarı otomatik olarak üçüncü şahıs sinematik kamerayla oynatılır, bitince oyuncunun kamerasına dönülür. `R` / HUD "Tekrar" da aynı. Diğer kameralar (orbit, yayın, top takibi, CAD, sinematik) listede kalır — `C` ile döngü; fps dışındayken kendi robotun görünür.
+- **Rapor:** insan maçı da aynı raporu üretir (adlar SEN / ORBIT-2; ısı haritası, dünya haritası teknik çizimi, SVG/PNG/DXF). "Tekrar Oyna" aynı modda (insan/AI) yeni maç başlatır.
+- Mobilde 1. şahıs önerilmez (fare/klavye gerekir); radar ve kontrol paneli ≤720 px'te gizlenir.
 
 ### Düz kort (klasik seçenek)
 - Ayarlardan **Kort şekli: Düz kort** seçilince eski düz kort motoru devreye girer (`js/engine.js` `TennisEngine`, `js/ai.js`,
@@ -151,11 +165,11 @@ python3 -m http.server 8090
 
 ```bash
 cd tenis
-node --test tests/core.test.mjs      # 21 çekirdek testi (15 düz + 6 tüm gezegen küre: fizik, vuruş çözücü, Magnus, sekme, kurallar, motor, telemetri, antrenman)
+node --test tests/core.test.mjs      # 22 çekirdek testi (15 düz + 6 tüm gezegen küre + 1 insan modu: fizik, vuruş çözücü, Magnus, sekme, kurallar, motor, telemetri, antrenman, 1. şahıs)
 # Playwright uçtan uca (gerçek Chromium; WebGL için swiftshader):
 #   pip install playwright && python3 -m playwright install chromium
 #   sunucu ayrı terminalde: cd tenis && python3 -m http.server 8090
-python3 tests/e2e_tenis.py            # 60 kontrol: küre varsayılanı, ayarlar, düz kort, antrenman, maç/tekrar/rapor/indirmeler, mobil
+python3 tests/e2e_tenis.py            # 74 kontrol: küre varsayılanı, ayarlar, düz kort, antrenman, maç/tekrar/rapor/indirmeler, 1. şahıs (AI vs insan), mobil
 ORBIT_TENIS_BASE=http://127.0.0.1:8090/ ORBIT_TENIS_TMP=/tmp/tenis_out python3 tests/e2e_tenis.py
 ```
 
@@ -164,6 +178,8 @@ ORBIT_TENIS_BASE=http://127.0.0.1:8090/ ORBIT_TENIS_TMP=/tmp/tenis_out python3 t
   ort. 4 vuruş/ralli, en hızlı vuruş ~27 km/sa); dairesel yörünge (file üstünde), kaçış yörüngesi, sekme katsayısı,
   Magnus bükülmesi, 5 vuruş + servis çözümü, ısı/sekme harita koordinatları (tüm sekmeler haritada), telemetri elemanları,
   antrenman (hedefler rakip yarımkürede, seviye 0 ~%77 / seviye 8 ~%90) doğrulanır.
+- **1. şahıs (insan) modu**: `SphereEngine(human: 0)` ile AI'nın ORBIT-1 için plan üretmediği (counters.plans = 0), insan kancasının
+  servis attığı, rallide vurduğu, AI'nın karşılık verdiği doğrulanır.
 - **Düz kort**: varsayılan Ay kurulumunda tam maç (ilk 4 oyun) ~60 sim dakikasında tamamlanır (≈40 sayı, ort. 8–9 vuruş/ralli,
   en hızlı vuruş ~170 km/sa); Dünya ×1 kortta tek oyunluk maç da doğrulanır.
 
@@ -179,6 +195,7 @@ tenis/
 │   ├── engine_sphere.js   TÜM GEZEGEN KORT motoru (SphereEngine): fazlar, atış/vuruş (hata modları), olaylar, tekrar kaydı, ısı, telemetri
 │   ├── ai.js              RobotAI (düz kort): hareket, plan, 5 vuruş, zorluk profilleri + eğitim etkisi
 │   ├── ai_sphere.js       RobotAISphere (küre): yarımkürede büyük-daire hareketi, yörünge öngörüsüyle plan, açık hedef seçimi, 5 vuruş
+│   ├── human.js           HumanController (1. şahıs): işaretçi kilidi, WASD hareketi, pitch derinlikli nişan, vuruş/servis, erken vuruş penceresi
 │   ├── rules.js           TennisMatch: tam tenis puanlaması + esnek sekme kuralı + istatistikler (iki kort ortak)
 │   ├── training.js        TrainingSession (düz) + createTraining fabrikası
 │   ├── training_sphere.js SphereTrainingSession: rakip yarımkürede 6 hedef bölge, canlı/hızlı antrenman, XP/seviye
@@ -219,6 +236,9 @@ tenis/
 - Tarayıcı `localStorage` anahtarları: `orbittennis.settings.v1`, `orbittennis.training.v1`. Eski (küre alanı olmayan) kayıtlar
   varsayılan tüm gezegen küre kortla açılır; düz kort için ayarlardan Kort şekli: Düz kort seçin.
 - Antrenman seviyeleri hızlı eğitimle çabuk yükselir (demo temposu).
+- 1. şahıs: 15 m yarıçaplı gezegende ufuk ~7 m uzakta olduğundan rakipten gelen top ve file çoğunlukla ufkun ötesinden gelir; bu yüzden
+  radara ve yukarı-baktıkça-derinleşen nişan modeline ihtiyaç vardır. Mobilde klavye/fare olmadığından oynanmaz; masaüstü tarayıcı gerekir
+  (Pointer Lock API).
 
 ## Kaynak & lisans
 - **Lisans:** MITNC-1.0 (MIT + NO CLAUDE License) — `LICENSE`. Özgün lisans: [`the-shop/mitnc` v1.0](https://github.com/the-shop/mitnc/blob/v1.0/LICENSE).
@@ -242,9 +262,11 @@ in settings under "Court shape: Flat court". Scoring is full tennis (first to 4 
 identically (first bounce must land on the opponent's hemisphere; each side gets one bounce allowance; the last hitter may
 play a returning ball; a second bounce on the same hemisphere, or escaping after a valid bounce, awards the point to the last
 hitter; a ball hanging in orbit for ~32 s is called out). Features: AI training (surface target zones on the opponent
-hemisphere → XP → levels), live telemetry + osculating orbit elements around the mini-planet (metres/seconds), toggleable
+hemisphere → XP → levels), a **first-person AI vs Human mode** (human controls ORBIT-1 with WASD + mouse look/aim, click/Space to hit,
+keys 1–5 for shot types, pitch-based depth aiming, a world-map radar for the tiny-planet horizon, pointer lock; auto replays switch to the
+cinematic camera), live telemetry + osculating orbit elements around the mini-planet (metres/seconds), toggleable
 3D prediction line, trails and heatmap mapped onto the whole sphere, five sphere cameras (orbit, broadcast, ball-follow,
 orthographic CAD elevation, cinematic), auto slow-motion replay, synthesised WebAudio sound, bilingual TR/EN UI, match report
 with a world-map heatmap and a layered 2D technical drawing of the sphere surface (SVG/PNG/DXF R12). Run with
-`python3 -m http.server 8090` in this folder. Tests: `node --test tests/core.test.mjs` (21) and `python3 tests/e2e_tenis.py` (60 checks).
+`python3 -m http.server 8090` in this folder. Live: <https://mrtfff.github.io/orbit-tenis/>. Tests: `node --test tests/core.test.mjs` (22) and `python3 tests/e2e_tenis.py` (74 checks).
 Licensed under MITNC-1.0; the OrbitCAD calculation core modules are reused in `js/core/`; Three.js is MIT.
