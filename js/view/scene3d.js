@@ -58,14 +58,19 @@ export class Scene3D {
     this.controls.maxPolarAngle = Math.PI * 0.495; this.controls.minDistance = 5; this.controls.maxDistance = 320;
     this.controls.zoomSpeed = 0.9; this.controls.rotateSpeed = 0.7; this.controls.panSpeed = 0.8;
     this.controls.target.set(0, 1, 0);
+    // çift tık: serbest orbit görünümünü varsayılan kadraja sıfırla (küre ve düz kort)
+    renderer.domElement.addEventListener('dblclick', () => { if (this.cameraMode === 'orbit') { this._orbitSaved = null; this._fitOrbit(true); } });
 
     // ışıklar
-    this.scene.add(new THREE.HemisphereLight(0xcfe4ff, 0x0a1120, 0.85));
+    const hemi = new THREE.HemisphereLight(0xcfe4ff, 0x0a1120, 0.85);
+    this.scene.add(hemi); this.hemi = hemi;
     const sun = new THREE.DirectionalLight(0xffffff, 2.4);
     sun.position.set(38, 62, 30); sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.02;
     this.scene.add(sun); this.sun = sun;
     const rim = new THREE.DirectionalLight(0x4fd1ff, 0.5); rim.position.set(-40, 25, -35); this.scene.add(rim);
+    // gezegenin altından/arkasından yumuşak dolgu ışığı (küre modunda açılır): serbest orbit'te her yön görünür kalsın
+    const fill = new THREE.DirectionalLight(0x7fa6e8, 0.0); fill.position.set(-0.3, -0.8, -0.52); this.scene.add(fill); this.fill = fill;
 
     this.worldGroup = new THREE.Group(); this.scene.add(this.worldGroup);
     this.dynamicGroup = new THREE.Group(); this.scene.add(this.dynamicGroup);
@@ -164,6 +169,11 @@ export class Scene3D {
     this.sun.position.set(38, 62, 30).setLength(Math.max(120, sc * 1.8));
     this.sun.target.position.set(0, 0, 0); this.worldGroup.add(this.sun.target);
 
+    // düz kort: ışıklar varsayılan, orbit yalnızca ufkun üstünde (kameranın zemine girmemesi için)
+    if (this.hemi) { this.hemi.groundColor.setHex(0x0a1120); this.hemi.intensity = 0.85; }
+    if (this.fill) this.fill.intensity = 0;
+    this.controls.minPolarAngle = 0; this.controls.maxPolarAngle = Math.PI * 0.495;
+    this.controls.minDistance = 5; this.controls.maxDistance = 320; this.controls.enablePan = true;
     this._idleFlat = [court.homePos(0), court.homePos(1)];
     this._fitOrbit(true);
     this.resize();
@@ -300,7 +310,14 @@ export class Scene3D {
     this.sun.position.set(0.42, 0.78, 0.62).normalize().multiplyScalar(Rc * 4.2);
     this.sun.target.position.set(0, 0, 0); this.worldGroup.add(this.sun.target);
     // orbit kontrolleri küreye göre
-    this.controls.minDistance = Rc * 1.15; this.controls.maxDistance = Rc * 9; this.controls.target.set(0, 0, Rc * 0.25);
+    // Işık: alt/arka taraf da okunur olsun (gece tarafı için yumuşak dolgu + daha açık zemin tonu)
+    if (this.hemi) { this.hemi.groundColor.setHex(0x24395c); this.hemi.intensity = 0.95; }
+    if (this.fill) this.fill.intensity = 0.95;
+    // SERBEST ORBIT (küre): gezegen merkezi etrafında her yöne (üstten, alttan, arkadan) dönüş + yüzeye yakın zoom
+    this.controls.minPolarAngle = 0.02; this.controls.maxPolarAngle = Math.PI - 0.02;
+    this.controls.minDistance = Rc * 1.06; this.controls.maxDistance = Rc * 20;
+    this.controls.target.set(0, 0, 0); this.controls.rotateSpeed = 0.7; this.controls.zoomSpeed = 1.0;
+    this.controls.enablePan = true;
     this._sphereAtmo && (this._sphereAtmo.visible = true);
     this._fitOrbit(true);
     this.resize();
@@ -754,8 +771,14 @@ export class Scene3D {
   }
 
   // ------------------------------------------------------------------ kamera
+  /** OrbitControls sönümleme ataletini tüket & sıfırla (kadraj sıfırlama/geri yükleme tam otursun). */
+  _flushOrbitDamping() {
+    const c = this.controls; if (!c || !c.enableDamping) return;
+    c.enableDamping = false; c.update(); c.enableDamping = true;
+  }
   _fitOrbit(instant = false) {
     const c = this.court; if (!c) return;
+    this._flushOrbitDamping();
     const aspect = this.camera.aspect || 16 / 9;
     const vfov = this.camera.fov * Math.PI / 180;
     const eff = Math.min(vfov, 2 * Math.atan(Math.tan(vfov / 2) * aspect));
@@ -764,7 +787,7 @@ export class Scene3D {
       const span = Rc * 3.05; // küre çapı kadrajın ~%65'i
       const dist = (span / 2) / Math.tan(eff / 2);
       const dir = new THREE.Vector3(-0.32, 0.36, 0.88).normalize();
-      const target = new THREE.Vector3(0, 0, Rc * 0.18);
+      const target = new THREE.Vector3(0, 0, 0); // orbit gezegen merkezi etrafında → her yönden kesintisiz dönüş
       this.controls.target.copy(target);
       this.camera.up.set(0, 1, 0);
       this.camera.position.copy(dir.multiplyScalar(dist)).add(target);
@@ -790,6 +813,7 @@ export class Scene3D {
     this.controls.enabled = mode === 'orbit';
     if (mode === 'orbit') {
       this.camera.up.set(0, 1, 0);
+      this._flushOrbitDamping();
       if (this._orbitSaved) { this.camera.position.copy(this._orbitSaved.pos); this.controls.target.copy(this._orbitSaved.target); }
       else this._fitOrbit(true);
       this.controls.update();

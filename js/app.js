@@ -970,8 +970,9 @@ function togglePause() {
   if (state.paused) bannerShow(t('pausedBadge'), '', 'info', 0); else if (state.engine && state.engine.phase !== 'point_over' && state.engine.phase !== 'game_over') bannerHide();
 }
 function setCamera(mode) {
+  // 'orbit'e dönüşte setCameraMode kaydedilmiş kullanıcı görünümünü geri yükler (yoksa varsayılan kadraj);
+  // burada ayrıca _fitOrbit çağırmak kullanıcının döndürdüğü/zoomladığı görünümü sıfırlardı.
   state.cameraMode = mode; state.scene.setCameraMode(mode); $('selCamera').value = mode;
-  if (mode === 'orbit') state.scene._fitOrbit(true);
 }
 function toggleUiFlag(flag) {
   state.ui[flag] = !state.ui[flag];

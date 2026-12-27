@@ -268,7 +268,7 @@ export const I18N = {
     <h3>Robotlar ve AI eğitimi</h3>
     <p>İki robot (ORBIT-1 turkuaz, ORBIT-2 turuncu) manyetik ayakkabılarla kendi yarımkürelerinde (kutba kadar) koşar; topun geleceğini fizik motoruyla öngörür, 5 vuruştan birini seçer (düz, topspin, slice, lob, smaç) ve rakip yarımkürede açık bir hedefi vuruş çözücüyle hesaplar. <b>AI Eğitimi</b> ekranında rakip yarımküredeki hedef bölgelere yapılan antrenmanlar XP kazandırır; seviye arttıkça nişan hatası, tepki süresi ve hata oranı azalır. Isı haritası topun yüzeye değdiği noktaları, teknik çizim ise tüm sayıların 2B dünya haritası izdüşümünü gösterir.</p>
     <h3>Kamera ve ipuçları</h3>
-    <p>Varsayılan kamera serbest orbit (fareyle döndür, tekerlekle yakınlaş). Üstteki düğmelerle kamera, oynatma hızı (0.5×–8×), tahmin çizgisi, izler, ısı haritası, ses ve tekrar oynatma denetlenir. Sayı bitince son ralli otomatik olarak ağır çekimde tekrarlanır (Atla: Esc). Boşluk: duraklat; C: kamera; R: son sayıyı tekrar oynat.</p>
+    <p>Varsayılan kamera serbest orbit: fareyle (veya tek parmakla) gezegenin her yönüne döndür — üstten, alttan, arkadan ve yanlardan —, tekerlekle (iki parmakla) yüzeye yakınlaş, sağ tıkla (iki parmak sürükle) kaydır; çift tıkla görünümü sıfırla. Kamera gezegen merkezi etrafında döner, dikey sınır yoktur. Üstteki düğmelerle kamera, oynatma hızı (0.5×–8×), tahmin çizgisi, izler, ısı haritası, ses ve tekrar oynatma denetlenir. Sayı bitince son ralli otomatik olarak ağır çekimde tekrarlanır (Atla: Esc). Boşluk: duraklat; C: kamera; R: son sayıyı tekrar oynat.</p>
     <h3>Lisans</h3>
     <p>OrbitTennis — MITNC-1.0 (MIT + NO CLAUDE License). OrbitCAD hesap çekirdeği bu projede yeniden kullanılır; Three.js MIT lisanslıdır.</p>`,
     `<h3>Tennis in the future</h3>
@@ -288,7 +288,7 @@ export const I18N = {
     <h3>Robots and AI training</h3>
     <p>Two robots (ORBIT-1 cyan, ORBIT-2 orange) run on magnetic shoes anywhere on their own hemisphere (up to the pole); they predict the ball with the physics engine, pick one of 5 shots (flat, topspin, slice, lob, smash) and solve an open target on the opponent's hemisphere with the shot solver. In the <b>AI Training</b> screen, drills at target zones on the opponent hemisphere earn XP; as the level rises, aim error, reaction time and error rate drop. The heatmap shows where the ball touched the ground; the technical drawing plots every point on a 2D world map of the sphere.</p>
     <h3>Camera and tips</h3>
-    <p>Default camera is free orbit (drag to rotate, wheel to zoom). The HUD switches camera, playback speed (0.5×–8×), prediction line, trails, heatmap, sound and replay. After each point the last rally is replayed in slow motion (Skip: Esc). Space: pause; C: camera; R: replay last point.</p>
+    <p>Default camera is free orbit: drag with the mouse (or one finger) to rotate to any side of the planet — from above, below, behind and the sides —, wheel (or two fingers) to zoom in to the surface, right-drag (or two-finger drag) to pan; double-click to reset the view. The camera orbits the planet's centre with no vertical limit. The HUD switches camera, playback speed (0.5×–8×), prediction line, trails, heatmap, sound and replay. After each point the last rally is replayed in slow motion (Skip: Esc). Space: pause; C: camera; R: replay last point.</p>
     <h3>License</h3>
     <p>OrbitTennis — MITNC-1.0 (MIT + NO CLAUDE License). The OrbitCAD calculation core is reused in this project; Three.js is MIT licensed.</p>`],
 };
