@@ -26,8 +26,8 @@ export const I18N = {
   soundOff: ['Ses kapalı', 'Sound off'],
 
   // ---- menü
-  menuLead: ['Ay üssünde, Dünya gökyüzü altında iki robot tenisçi gerçek zamanlı maç yapıyor. Fizik OrbitCAD çekirdeğiyle (RK45, sürükleme, Magnus, sekme), kurallar ise geleceğin esnek sekme kuralıyla hesaplanıyor.', 'Under the Earth-lit sky of a lunar base, two robot tennis players meet in real time. Physics runs on the OrbitCAD core (RK45, drag, Magnus, bounce); the rules follow the flexible future-tennis bounce rule.'],
-  menuHint: ['İzle, ayarları değiştir, robotları antrene et; maç sonunda ısı haritası ve 2B teknik çizim seni bekliyor.', 'Watch, tweak the setup, train the robots; a heatmap and a 2D technical drawing await at the end of the match.'],
+  menuLead: ['Küçük bir Ay gezegeninin (R ≈ 15 m) dış yüzeyinde, ince bir kubbe havası altında iki robot tenisçi gerçek zamanlı maç yapıyor: top kürenin etrafında yörünge çiziyor, ekvatordaki file çiti oyunu iki yarımküreye ayırıyor. Fizik OrbitCAD çekirdeğiyle (RK45, sürükleme, Magnus, sekme), kurallar ise geleceğin esnek sekme kuralıyla hesaplanıyor.', 'On the outer surface of a small Moon-planet (R ≈ 15 m), under a thin dome atmosphere, two robot tennis players meet in real time: the ball orbits the sphere and an equatorial net fence splits the game into two hemispheres. Physics runs on the OrbitCAD core (RK45, drag, Magnus, bounce); the rules follow the flexible future-tennis bounce rule.'],
+  menuHint: ['İzle, ayarları değiştir (küre ya da düz kort), robotları antrene et; maç sonunda ısı haritası ve 2B teknik çizim seni bekliyor.', 'Watch, tweak the setup (sphere or flat court), train the robots; a heatmap and a 2D technical drawing await at the end of the match.'],
   setupTitle: ['Güncel kurulum', 'Current setup'],
   setupPlanet: ['Gezegen', 'Planet'],
   setupGravity: ['Yerçekimi (etkin)', 'Gravity (effective)'],
@@ -82,7 +82,17 @@ export const I18N = {
   envActive: ['etkin', 'active'],
   envInactive: ['etkisiz (vakum)', 'inactive (vacuum)'],
   envDensityFmt: ['ρ = {rho} kg/m³', 'ρ = {rho} kg/m³'],
-  courtPreset: ['Kort ölçüsü', 'Court size'],
+  courtShape: ['Kort şekli', 'Court shape'],
+  courtShapeSphere: ['Küre-gezegen kortu (dış yüzey)', 'Sphere-planet court (outer surface)'],
+  courtShapeFlat: ['Düz kort (klasik)', 'Flat court (classic)'],
+  sphereRadius: ['Küre yarıçapı R (m)', 'Sphere radius R (m)'],
+  sphereNetHeight: ['Ekvator filesi yüksekliği (m)', 'Equatorial net height (m)'],
+  sphereDimsFmt: ['Küre R={R} m · yüzey {l} × {w} m (tekler) · servis çizgisi {s} m · ekvator filesi {h} m · çevre {circ} m', 'Sphere R={R} m · surface {l} × {w} m (singles) · service line {s} m · equatorial net {h} m · circumference {circ} m'],
+  sphereGravityFmt: ['Çekim gezegen ayarından gelir: g_eff = {g} m/s² → küre çekimi μ = g·R² = {mu} m³/s². Oyuncular manyetik ayakkabılarla dış yüzeyde; file ekvator çiti.', 'Gravity comes from the planet setting: g_eff = {g} m/s² → sphere pull μ = g·R² = {mu} m³/s². Players stand on the outer surface with magnetic shoes; the net is an equatorial fence.'],
+  courtSphereShort: ['Küre R={R} m · ekvator filesi {h} m', 'Sphere R={R} m · equatorial net {h} m'],
+  courtSphereFmt: ['Küre · R={R} m · yüzey {l}×{w} m · file {h} m', 'Sphere · R={R} m · surface {l}×{w} m · net {h} m'],
+  courtSphereCourt: ['Küre-gezegen R={R} m', 'Sphere-planet R={R} m'],
+  courtPreset: ['Kort ölçüsü (düz kort)', 'Court size (flat court)'],
   courtMoon: ['Ay için büyütülmüş (×2)', 'Enlarged for the Moon (×2)'],
   courtStandard: ['Standart tenis (×1)', 'Standard tennis (×1)'],
   courtLarge: ['Büyük arena (×2.5)', 'Large arena (×2.5)'],
@@ -242,7 +252,7 @@ export const I18N = {
   // ---- kurallar
   rulesTitle: ['Kurallar & Düşünce Deneyi', 'Rules & Thought Experiment'],
   rulesHtml: [`<h3>Gelecekte tenis</h3>
-    <p>Bu bir düşünce deneyi: Ay yüzeyinde, ince bir kubbe havası altında, büyütülmüş bir sert kortta iki robot tenisçi maç yapar. Topun uçuşu <b>OrbitCAD hesap çekirdeğiyle</b> (Dormand–Prince RK45, gezegen çekimi, üstel atmosfer sürüklemesi, Magnus etkisi, zemin sekmesi) gerçek zamanlı hesaplanır. Yerçekimi, hava, gezegen, kort ve top ayarlarının tamamı değiştirilebilir: Dünya'da 1 g, Mars'ta 0.38 g, Ay'da 0.166 g…</p>
+    <p>Bu bir düşünce deneyi: küçük bir <b>Ay gezegeninin (R ≈ 15 m) dış yüzeyinde</b>, ince bir kubbe havası altında iki robot tenisçi maç yapar. Oyuncular manyetik ayakkabılarla zıt yarımkürelerde durur; <b>file, kürenin tam ortasından (ekvatordan) çepeçevre geçen alçak bir çittir</b>. Top kürenin etrafında gerçek bir yörünge çizer: hızlı vuruşlarda neredeyse dairesel bir yörüngeye girer, yavaşlayınca yüzeye düşer, bazen yörüngede asılı kalır. Topun uçuşu <b>OrbitCAD hesap çekirdeğiyle</b> (Dormand–Prince RK45, merkeze doğru çekim μ = g_eff·R², üstel atmosfer sürüklemesi, Magnus etkisi, küre yüzeyinden sekme, esnek file çiti) gerçek zamanlı hesaplanır. Yerçekimi, hava, gezegen, küre yarıçapı, file yüksekliği ve top ayarlarının tamamı değiştirilebilir: Dünya'da 9.8 m/s², Mars'ta 3.7, Ay'da 1.62… Düz kort ise ayarlardan <b>Kort şekli: Düz kort</b> ile seçilir.</p>
     <h3>Esnek sekme kuralı (geleceğin tenisi)</h3>
     <ul>
       <li><b>İlk sekme:</b> Bir vuruştan sonra top ilk kez <b>rakip yarıda geçerli tekler alanına</b> düşmelidir. Aksi halde dışarı (aut), file ya da kendi sahası → sayıyı rakip alır.</li>
@@ -251,6 +261,7 @@ export const I18N = {
       <li><b>2. sekme:</b> Aynı yarıda ikinci kez seken top (ya da geçerli sekmeden sonra saha dışına çıkan top) sayıyı <b>son vuran</b> oyuncuya kazandırır.</li>
       <li><b>File:</b> Fileye takılıp kendi tarafına düşen top kaybedilir; file üstünden aşıp geçerli alana düşen top oyunda kalır.</li>
       <li><b>Servis:</b> Basit servis — tek hak; servis geçerli rakip alana düşmezse "servis hatası" ve sayı karşılayana gider.</li>
+      <li><b>Küre kort:</b> İlk sekme rakip yarımkürede geçerli alana düşmelidir. Top file çitine çarpıp geri dönerse kendi yarına düşer (kaybedilir); çitin üstünden aşıp geçerli alana düşerse oyunda kalır. Hiçbir olay üretmeden yörüngede asılı kalan top (~32 s) oyun dışı sayılır.</li>
     </ul>
     <h3>Puanlama</h3>
     <p>Tam tenis puanlaması: 0–15–30–40, avantaj/deuce; bir oyun en az 4 sayı ve 2 farkla kazanılır. Servis her oyunda el değiştirir. Maç: <b>ilk 4 oyunu</b> alan kazanır (ayarlardan değiştirilebilir).</p>
@@ -261,7 +272,7 @@ export const I18N = {
     <h3>Lisans</h3>
     <p>OrbitTennis — MITNC-1.0 (MIT + NO CLAUDE License). OrbitCAD hesap çekirdeği bu projede yeniden kullanılır; Three.js MIT lisanslıdır.</p>`,
     `<h3>Tennis in the future</h3>
-    <p>A thought experiment: on the lunar surface, under a thin dome atmosphere, two robot tennis players meet on an enlarged hard court. The ball's flight is computed in real time by the <b>OrbitCAD calculation core</b> (Dormand–Prince RK45, planetary gravity, exponential atmosphere drag, Magnus effect, ground bounce). Gravity, air, planet, court and ball are all adjustable: 1 g on Earth, 0.38 g on Mars, 0.166 g on the Moon…</p>
+    <p>A thought experiment: on the <b>outer surface of a small Moon-planet (R ≈ 15 m)</b>, under a thin dome atmosphere, two robot tennis players meet. The players stand with magnetic shoes on opposite hemispheres; the <b>net is a low circular fence that runs all the way around the equator at the very middle of the sphere</b>. The ball draws a real orbit around the sphere: fast shots almost enter a circular orbit, slower ones fall to the surface, and sometimes it hangs in orbit. The ball's flight is computed in real time by the <b>OrbitCAD calculation core</b> (Dormand–Prince RK45, central gravity μ = g_eff·R², exponential atmosphere drag, Magnus effect, sphere-surface bounce, elastic net fence). Gravity, air, planet, sphere radius, net height and ball are all adjustable: 9.8 m/s² on Earth, 3.7 on Mars, 1.62 on the Moon… A flat court is available in settings under <b>Court shape: Flat court</b>.</p>
     <h3>The flexible bounce rule (future tennis)</h3>
     <ul>
       <li><b>First bounce:</b> after a shot, the ball's first bounce must land <b>inside the opponent's valid singles court</b>. Otherwise out, net or own side → point to the opponent.</li>
@@ -270,6 +281,7 @@ export const I18N = {
       <li><b>Second bounce:</b> a second bounce on the same side (or the ball leaving the arena after a valid bounce) awards the point to the <b>last hitter</b>.</li>
       <li><b>Net:</b> a ball that hits the net and falls back on the hitter's side is lost; a net cord that lands in the valid court stays in play.</li>
       <li><b>Serve:</b> simple serve — one attempt; if it does not land in the valid opponent court it is a service fault and the point goes to the receiver.</li>
+      <li><b>Sphere court:</b> the first bounce must land in the opponent's valid half. A ball that hits the equatorial net fence and comes back falls on the hitter's own side (lost); one that clears the fence and lands in the valid court stays live. A ball that hangs in orbit without any event (~32 s) is called out.</li>
     </ul>
     <h3>Scoring</h3>
     <p>Full tennis scoring: 0–15–30–40, advantage/deuce; a game needs at least 4 points and a 2-point lead. Serve alternates every game. The match goes to the <b>first 4 games</b> (adjustable in settings).</p>

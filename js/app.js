@@ -2,12 +2,13 @@
 import { Scene3D } from './view/scene3d.js';
 import { AudioFX } from './view/audio.js';
 import { drawHeatCanvas, buildTechnicalSvg, buildTechnicalDxf, downloadText, downloadBlob, svgToPngBlob } from './view/drawing2d.js';
-import { TennisEngine, defaultSettings, DEFAULT_PLANET } from './engine.js';
-import { TrainingSession, normalizeTraining, trainingSummary, TRAIN_MAX_LEVEL, TRAIN_XP_PER_LEVEL } from './training.js';
+import { createEngine, defaultSettings, DEFAULT_PLANET } from './engine.js';
+import { createTraining, normalizeTraining, trainingSummary, TRAIN_MAX_LEVEL, TRAIN_XP_PER_LEVEL } from './training.js';
 import { PRESETS } from './core/presets-data.js';
 import { buildPlanetDesc } from './world.js';
 import { Planet } from './core/planet.js';
 import { courtGeometry, SURFACES } from './physics/court.js';
+import { sphereCourt } from './physics/sphere_court.js';
 import { t, setLang, getLang, applyI18nDom, SHOT_KEY, REASON_KEY, CONIC_KEY, CAMERA_KEY, planetPresetName } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
@@ -46,6 +47,24 @@ function fmtTimeShort(s) {
 function fmtDur(s) { const m = Math.floor(s / 60), ss = Math.round(s % 60); return t('durFmt', { m, s: ss }); }
 function fmtAlt(m) { return `${fmtNum(m, 4)} m`; }
 const skinKey = (k) => k;
+
+// ---------------------------------------------------------------------------
+// Kort şekli yardımcıları: 'sphere' (küre-gezegen) / 'flat' (düz kort)
+// ---------------------------------------------------------------------------
+const isSphereCourt = (c) => !!c && c.shape !== 'flat';
+const dirOf = (p) => { const n = Math.hypot(p[0], p[1], p[2]) || 1; return [p[0] / n, p[1] / n, p[2] / n]; };
+function courtFromSettings(c = {}) {
+  if (isSphereCourt(c)) return sphereCourt({ radius: c.sphereRadius ?? 15, netHeight: c.sphereNetHeight ?? 1.0 });
+  return courtGeometry(c.scale ?? 2, { netHeight: c.netHeight ?? 0.914 });
+}
+function surfaceFromSettings(c = {}) {
+  const baseS = SURFACES[c.surface] || SURFACES.hard;
+  return { ...baseS, e: c.restitution ?? baseS.e, mu: c.friction ?? baseS.mu };
+}
+function courtSummary(c) {
+  if (isSphereCourt(c)) return t('courtSphereFmt', { R: fmtNum(c.Rc, 4), l: fmtNum(c.halfLength * 2, 4), w: fmtNum(c.halfSingles * 2, 4), h: fmtNum(c.netHeight, 3) });
+  return t('courtFmt', { scale: fmtNum(c.scale, 3), l: fmtNum(c.halfLength * 2, 4), w: fmtNum(c.halfSingles * 2, 4) });
+}
 
 // ---------------------------------------------------------------------------
 // Kalıcı durum
@@ -154,15 +173,13 @@ function buildPreviewWorld() {
   try {
     const s = state.settings;
     const planet = buildPlanetDesc(s.planet);
-    const court = courtGeometry(s.court.scale, { netHeight: s.court.netHeight });
-    const baseS = SURFACES[s.court.surface] || SURFACES.hard;
-    const surface = { ...baseS, e: s.court.restitution ?? baseS.e, mu: s.court.friction ?? baseS.mu };
+    const court = courtFromSettings(s.court);
+    const surface = surfaceFromSettings(s.court);
     state.preview = { planet, court, surface };
     const sc = state.scene; if (!sc) return;
     sc.setWorld(planet, court, surface);
     sc.setCameraMode('auto');
-    const home = [court.homePos(0), court.homePos(1)];
-    sc.updateFrame({ ball: null, robots: [{ x: home[0][0], z: home[0][1] }, { x: home[1][0], z: home[1][1] }], traj: [], bounceMarks: [], pred: null, showTrails: false, showPrediction: false });
+    sc.updateFrame({ ball: null, robots: sc.idleRobots(), traj: [], bounceMarks: [], pred: null, showTrails: false, showPrediction: false });
     sc.setHeatVisible(false);
     sc.setTargetsVisible(false);
   } catch (e) {
@@ -183,7 +200,11 @@ function summaryBits() {
 function updateTopInfo() {
   const b = summaryBits(); const el = $('topInfo'); if (!el) return;
   if (!b) { el.textContent = '—'; return; }
-  el.textContent = `${planetDisplayName(state.settings.planet)} · g_eff=${fmtNum(b.g, 4)} m/s² · ${b.atmo} · ${fmtNum(b.court.halfLength * 2, 4)}×${fmtNum(b.court.halfSingles * 2, 4)} m (×${fmtNum(state.settings.court.scale, 3)}) · AI ${b.diff} · ${t('gamesFmt', { n: state.settings.match.gamesToWin })}`;
+  const sc = state.settings.court;
+  const courtTxt = isSphereCourt(sc)
+    ? t('courtSphereShort', { R: fmtNum(b.court.Rc, 4), h: fmtNum(b.court.netHeight, 3) })
+    : `${fmtNum(b.court.halfLength * 2, 4)}×${fmtNum(b.court.halfSingles * 2, 4)} m (×${fmtNum(sc.scale, 3)})`;
+  el.textContent = `${planetDisplayName(state.settings.planet)} · g_eff=${fmtNum(b.g, 4)} m/s² · ${b.atmo} · ${courtTxt} · AI ${b.diff} · ${t('gamesFmt', { n: state.settings.match.gamesToWin })}`;
 }
 function planetDisplayName(desc) {
   if (desc && desc.preset) return planetPresetName(desc.preset, PRESETS[desc.preset]?.name || desc.preset);
@@ -195,7 +216,7 @@ function updateMenuSetup() {
   const items = [
     [t('setupPlanet'), `${planetDisplayName(s.planet)} · ${t('setupGravity')}: ${fmtNum(b.g, 4)} m/s²`],
     [t('setupAtmo'), b.atmo],
-    [t('setupCourt'), t('courtFmt', { scale: fmtNum(s.court.scale, 3), l: fmtNum(b.court.halfLength * 2, 4), w: fmtNum(b.court.halfSingles * 2, 4) }) + ' · ' + t(surfName).split(' (')[0]],
+    [t('setupCourt'), courtSummary(b.court) + ' · ' + t(surfName).split(' (')[0]],
     [t('setupAI'), `${b.diff} · ${t('setupTraining')}: ORBIT-1 ${t('levelFmt', { n: b.tr.p1 })}, ORBIT-2 ${t('levelFmt', { n: b.tr.p2 })}`],
     [t('setupMatch'), t('gamesFmt', { n: s.match.gamesToWin }) + ' · ' + (s.replay.auto ? t('autoReplay') : '—')],
     [t('setupTitle'), t('hudTelemetry') + ' + ' + t('hudOrbit')],
@@ -316,8 +337,12 @@ function fillSettingsForm(s, { keepDraft = false } = {}) {
   // parametre çifti: mevcut seçim geçerliyse koru
   if ($('setParamA').value === $('setParamB').value) $('setParamB').value = 'M';
   // kort
+  $('setCourtShape').value = isSphereCourt(d.court) ? 'sphere' : 'flat';
+  $('setSphereRadius').value = fmtNum(d.court.sphereRadius ?? 15, 4);
+  $('setSphereNetHeight').value = fmtNum(d.court.sphereNetHeight ?? 1.0, 4);
   $('setScale').value = fmtNum(d.court.scale, 4);
   $('setNetHeight').value = fmtNum(d.court.netHeight, 4);
+  syncCourtShapeFields($('setCourtShape').value);
   $('setSurface').value = d.court.surface || 'hard';
   $('setRestitution').value = d.court.restitution === null || d.court.restitution === undefined ? '' : d.court.restitution;
   $('setFriction').value = d.court.friction === null || d.court.friction === undefined ? '' : d.court.friction;
@@ -336,6 +361,11 @@ function fillSettingsForm(s, { keepDraft = false } = {}) {
   refreshFromDraftPlanet();
   void keepDraft;
 }
+function syncCourtShapeFields(shape) {
+  const sphere = shape !== 'flat';
+  for (const id of ['fldCourtPreset', 'fldScale', 'fldNetHeight']) $(id).classList.toggle('hidden', sphere);
+  for (const id of ['fldSphereRadius', 'fldSphereNet']) $(id).classList.toggle('hidden', !sphere);
+}
 function syncCourtPresetFromScale() {
   const sc = Number($('setScale').value);
   const match = [['moon', 2.0], ['standard', 1.0], ['large', 2.5], ['compact', 0.72]].find(([, v]) => Math.abs(v - sc) < 1e-6);
@@ -344,11 +374,21 @@ function syncCourtPresetFromScale() {
 function updateCourtReadout() {
   const el = $('setCourtReadout'); if (!el) return;
   try {
-    const scale = clamp(Number($('setScale').value) || 2, 0.5, 5); const nh = clamp(Number($('setNetHeight').value) || 0.914, 0.3, 1.5);
-    const c = courtGeometry(scale, { netHeight: nh });
+    const shape = $('setCourtShape').value === 'flat' ? 'flat' : 'sphere';
     const surf = SURFACES[$('setSurface').value] || SURFACES.hard;
     const e = $('setRestitution').value.trim() === '' ? surf.e : Number($('setRestitution').value);
     const mu = $('setFriction').value.trim() === '' ? surf.mu : Number($('setFriction').value);
+    if (shape === 'sphere') {
+      const Rc = clamp(Number($('setSphereRadius').value) || 15, 5, 80);
+      const nh = clamp(Number($('setSphereNetHeight').value) || 1.0, 0.3, 4);
+      const c = sphereCourt({ radius: Rc, netHeight: nh });
+      let g = NaN; try { g = buildPlanetDesc(planetFormDescriptor()).surfaceGravityEffective(0); } catch (err) { /* gezegen alanları geçersizse atla */ }
+      const gLine = Number.isFinite(g) ? t('sphereGravityFmt', { g: fmtNum(g, 5), mu: fmtNum(g * Rc * Rc, 5) }) : '';
+      el.innerHTML = `${esc(t('sphereDimsFmt', { R: fmtNum(Rc, 4), l: fmtNum(c.halfLength * 2, 4), w: fmtNum(c.halfSingles * 2, 4), s: fmtNum(c.serviceLine, 4), h: fmtNum(nh, 3), circ: fmtNum(2 * Math.PI * Rc, 4) }))}<br>e = <b>${fmtNum(e, 3)}</b> · μ = <b>${fmtNum(mu, 3)}</b> · ${esc(gLine)}`;
+      return;
+    }
+    const scale = clamp(Number($('setScale').value) || 2, 0.5, 5); const nh = clamp(Number($('setNetHeight').value) || 0.914, 0.3, 1.5);
+    const c = courtGeometry(scale, { netHeight: nh });
     el.innerHTML = `${t('courtDimsFmt', { l: fmtNum(c.halfLength * 2, 5), w: fmtNum(c.halfSingles * 2, 5), s: fmtNum(c.serviceLine, 5), h: fmtNum(c.netCenter, 3) })}<br>e = <b>${fmtNum(e, 3)}</b> · μ = <b>${fmtNum(mu, 3)}</b> · ${esc(t('setupCourt'))}: ${fmtNum(c.arenaHalfX * 2, 4)} × ${fmtNum(c.arenaHalfZ * 2, 4)} m (${esc(t('setupTitle').toLowerCase())})`;
   } catch (e) { el.textContent = '⚠ ' + e.message; }
 }
@@ -358,6 +398,9 @@ function readSettingsFromForm() {
   s.planet = d.isPreset ? deep(d.planet) : planetFormDescriptor();
   const numOrNull = (id) => { const t0 = $(id).value.trim(); return t0 === '' ? null : Number(t0); };
   s.court = {
+    shape: $('setCourtShape').value === 'flat' ? 'flat' : 'sphere',
+    sphereRadius: clamp(Number($('setSphereRadius').value) || 15, 5, 80),
+    sphereNetHeight: clamp(Number($('setSphereNetHeight').value) || 1.0, 0.3, 4),
     scale: clamp(Number($('setScale').value) || 2, 0.5, 5), netHeight: clamp(Number($('setNetHeight').value) || 0.914, 0.3, 1.5),
     surface: $('setSurface').value, restitution: numOrNull('setRestitution'), friction: numOrNull('setFriction'),
   };
@@ -374,7 +417,7 @@ function applySettingsFromForm() {
   try { s = readSettingsFromForm(); } catch (e) { showToast('Ayarlar okunamadı: ' + e.message, 3000); return; }
   try {
     const test = { ...s, training: { p1: { level: state.training.p1.level }, p2: { level: state.training.p2.level } } };
-    new TennisEngine(test, { seed: 1 });
+    createEngine(test, { seed: 1 });
   } catch (e) { $('setEnvReadout').textContent = '⚠ ' + e.message; showToast('Geçersiz ayar: ' + e.message, 3200); return; }
   state.settings = s; saveSettings();
   if (s.ui.sound !== undefined) state.audio.setEnabled(!!s.ui.sound);
@@ -402,7 +445,7 @@ function startMatch() {
   state.audio.ensure();
   const es = engineSettings();
   let eng;
-  try { eng = new TennisEngine(es, { hooks: { onEvent: handleEngineEvent }, names: NAMES }); } catch (e) { showToast('Motor başlatılamadı: ' + e.message, 4000); return; }
+  try { eng = createEngine(es, { hooks: { onEvent: handleEngineEvent }, names: NAMES }); } catch (e) { showToast('Motor başlatılamadı: ' + e.message, 4000); return; }
   state.engine = eng;
   state.replay = null; state.replayShown = 0; state.paused = false; state.screen = 'game';
   hideScreens();
@@ -530,6 +573,21 @@ function buildPredictionForHud(eng) {
   const b0 = pred.bounces[0];
   const netHit = pred.nets.length > 0 && (!b0 || pred.nets[0].t < b0.t);
   let tEnd, ring = null, color = 0x45d483;
+  if (c.shape === 'sphere') {
+    // Küre: örnekler 3B mutlak; halka sekme noktasında yüzeye teğet (normal = radyal)
+    const mk = (p, r = 0.55) => ({ pos: p, normal: dirOf(p), r });
+    if (netHit) { tEnd = pred.nets[0].t; ring = mk(pred.nets[0].pos); color = 0xf87171; }
+    else if (b0) {
+      tEnd = b0.t; const d = dirOf(b0.pos), side = c.sideOfDir(d), hitter = m.lastHitter;
+      const valid = hitter === null ? (side === m.receiver && c.inSinglesDir(d)) : (side === 1 - hitter && c.inSinglesDir(d));
+      ring = mk(b0.pos); color = valid ? 0x45d483 : 0xf87171;
+    } else if (pred.leftArena) { tEnd = pred.leftArena.t; ring = mk(pred.leftArena.pos); color = 0xf87171; }
+    else { tEnd = pred.duration; color = 0x9be8ff; }
+    const samples = [];
+    for (const s of pred.samples) { if (s.t > tEnd + 1e-6) break; samples.push(s); }
+    if (samples.length < 2) return null;
+    return { samples, ring, color, key: `${eng.hitSerial}:${Math.round(eng.time * 20)}` };
+  }
   if (netHit) { tEnd = pred.nets[0].t; ring = { x: 0, z: pred.nets[0].pos[2] }; color = 0xf87171; }
   else if (b0) {
     tEnd = b0.t;
@@ -551,7 +609,9 @@ function renderGame(dtReal) {
     const rp = state.replay; const iF = Math.min(rp.frames.length - 1, Math.floor(rp.idx)); const fr = rp.frames[iF];
     const traj = [];
     for (let i = 0; i <= iF; i++) { const f = rp.frames[i]; traj.push({ x: f.ball[0], y: f.ball[1], z: f.ball[2], f: f.f ?? 1, p: f.owner ?? 0, t: f.t }); }
-    const robots = [{ x: fr.p0[0], z: fr.p0[1], swing: fr.swing0 || 0 }, { x: fr.p1[0], z: fr.p1[1], swing: fr.swing1 || 0 }];
+    const robots = sc.shape === 'sphere'
+      ? [{ dir: fr.p0, swing: fr.swing0 || 0 }, { dir: fr.p1, swing: fr.swing1 || 0 }]
+      : [{ x: fr.p0[0], z: fr.p0[1], swing: fr.swing0 || 0 }, { x: fr.p1[0], z: fr.p1[1], swing: fr.swing1 || 0 }];
     sc.updateFrame({ ball: fr.ball, robots, traj, bounceMarks: [], pred: null, showTrails: state.ui.trails, showPrediction: false });
     sc.setHeatVisible(false);
     sc.updateCamera(dtReal, fr.ball); sc.render();
@@ -559,8 +619,11 @@ function renderGame(dtReal) {
   }
   let pred = null;
   if (state.ui.prediction && eng.ball.active && (eng.phase === 'rally' || eng.phase === 'serve')) pred = buildPredictionForHud(eng);
-  const robots = eng.ais.map((ai) => ({ x: ai.x, z: ai.z, swing: ai.swing, vx: ai.vx, vz: ai.vz }));
-  const marks = eng.bounceMarks.map((b) => ({ x: b.x, z: b.z, valid: b.inCourt }));
+  const isS = eng.court.shape === 'sphere';
+  const robots = isS
+    ? eng.ais.map((ai) => ({ dir: ai.dir, swing: ai.swing }))
+    : eng.ais.map((ai) => ({ x: ai.x, z: ai.z, swing: ai.swing, vx: ai.vx, vz: ai.vz }));
+  const marks = eng.bounceMarks.map((b) => (isS ? { pos: b.pos, normal: b.dir, valid: b.inCourt } : { x: b.x, z: b.z, valid: b.inCourt }));
   sc.updateFrame({ ball: eng.ball.state.pos, robots, traj: eng.traj, bounceMarks: marks, pred, showTrails: state.ui.trails, showPrediction: state.ui.prediction });
   if (state.ui.heatmap) { updateHeatTexture(false); }
   sc.setHeatVisible(state.ui.heatmap);
@@ -603,7 +666,8 @@ function updateHud(force = false) {
   const els = tel.els;
   if (els) {
     const conic = t(CONIC_KEY[els.conic] || 'conicElliptic');
-    const fmtKm = (m) => `${fmtNum(m / 1000, 5)} km`;
+    // küre kortta yörünge mini-gezegen (R ≈ 15 m) etrafındadır → metre; düz kortta gezegen merkezli → km
+    const fmtKm = tel.sphere ? (m) => `${fmtNum(m, 5)} m` : (m) => `${fmtNum(m / 1000, 5)} km`;
     const aTxt = (els.a === null || !Number.isFinite(els.a)) ? '∞' : fmtKm(Math.abs(els.a)) + (els.a < 0 ? ' (−)' : '');
     $('orbitList').innerHTML = [
       [t('orbConic'), `${conic}${els.bound ? '' : ' · ' + (els.escapesEnergy ? 'kaçış' : '')}`],
@@ -618,7 +682,8 @@ function updateHud(force = false) {
 function updateHeatTexture(force = false) {
   const eng = state.engine; if (!eng || !eng.heat) return;
   const cv = $('heatCanvas'); if (!cv) return;
-  drawHeatCanvas(cv, eng);
+  const sphere = state.scene && state.scene.shape === 'sphere';
+  drawHeatCanvas(cv, eng, { transparent: sphere }); // küre: saydam zemin (3B yüzey kaplaması)
   if (state.scene) state.scene.setHeatCanvas(cv, { x0: eng.heat.x0, x1: eng.heat.x1, z0: eng.heat.z0, z1: eng.heat.z1 });
   void force;
 }
@@ -655,7 +720,7 @@ function buildReport(eng) {
       <div class="kicker">${esc(t('reportWinner'))}</div>
       <div class="winner-name ${winner === 0 ? 'p1' : 'p2'}">${esc(wName)}</div>
       <div class="score-line">${m.games[0]} – ${m.games[1]} <span style="color:var(--muted);font-size:11px;">${esc(t('scoreGames'))}</span></div>
-      <div class="score-sub">${esc(t('gamesFmt', { n: m.gamesToWin }))} · ${esc(fmtDur(durS))} · ${esc(planetDisplayName(state.settings.planet))} · g=${fmtNum(eng.g0, 4)} m/s² · ${esc(t(surfName).split(' (')[0])}</div>
+      <div class="score-sub">${esc(t('gamesFmt', { n: m.gamesToWin }))} · ${esc(fmtDur(durS))} · ${esc(planetDisplayName(eng.settings.planet))} · g=${fmtNum(eng.g0, 4)} m/s² · ${esc(courtSummary(eng.court))} · ${esc(t(surfName).split(' (')[0])}</div>
     </div>
     <div class="report-card">
       <h3>${esc(t('reportStats'))}</h3>
@@ -729,7 +794,7 @@ function openTraining() {
   state.screen = 'training';
   hideScreens(); $('hud-training').classList.remove('hidden'); $('trainPanel').classList.remove('hidden');
   const es = engineSettings();
-  state.trainingSession = new TrainingSession(es, state.training, { hooks: { onEvent: handleTrainEvent }, names: NAMES });
+  state.trainingSession = createTraining(es, state.training, { hooks: { onEvent: handleTrainEvent }, names: NAMES });
   const ses = state.trainingSession;
   state.train = { active: null, traj: [], marks: [], swing: [0, 0], photoT: 0 };
   state.scene.setWorld(ses.planet, ses.court, ses.surface);
@@ -739,8 +804,8 @@ function openTraining() {
   state.scene.setCameraMode(state.cameraMode === 'orbit' ? 'orbit' : state.cameraMode);
   if (state.cameraMode === 'orbit') {
     state.scene._fitOrbit(true);
-    // antrenman paneli sağda olduğundan sahneyi hafifçe sola kaydır (sağ yarı hedefleri panel altında kalmasın)
-    const shift = Math.min(5.5, state.scene.court.halfLength * 0.22);
+    // antrenman paneli sağda olduğundan sahneyi hafifçe sola kaydır (hedefler panel altında kalmasın)
+    const shift = state.scene.shape === 'sphere' ? state.scene.court.Rc * 0.14 : Math.min(5.5, state.scene.court.halfLength * 0.22);
     state.scene.controls.target.x = shift; state.scene.camera.position.x += shift;
     state.scene.controls.update();
   }
@@ -788,8 +853,11 @@ function handleTrainEvent(evt) {
     state.audio.toss();
   } else if (evt.type === 'train_shot') {
     const r = evt.result;
-    state.train.marks = [{ x: r.landing[0], z: r.landing[1], valid: r.hit }, { ...(state.train.marks[0] || { x: 0, z: 0, valid: true }) }].slice(0, 1); // sadece son sekme işareti
-    state.train.marks = [{ x: r.landing[0], z: r.landing[1], valid: r.hit }];
+    // sadece son sekme işareti (küre: 3B konum + yüzey normali; düz: x,z)
+    const sphere = ses.court && ses.court.shape === 'sphere';
+    state.train.marks = sphere
+      ? (r.landingPos ? [{ pos: r.landingPos, normal: r.landingDir, valid: r.hit }] : [])
+      : [{ x: r.landing[0], z: r.landing[1], valid: r.hit }];
     if (r.hit) state.audio.trainHit(); else state.audio.trainMiss();
     if (r.levelUp) setTimeout(() => state.audio.levelUp(), 180);
     const sub = `${r.hit ? t('trainHitFmt', { d: fmtNum(r.dist, 3) }) : t('trainHitFmt', { d: fmtNum(r.dist, 3) })} · +${r.xpGain} XP${r.levelUp ? ' · ' + t('trainLevelUp') + ' → ' + t('levelFmt', { n: r.level }) : ''}`;
@@ -851,6 +919,24 @@ function updateTraining(dtReal, ts) {
   for (let i = 0; i < 2; i++) if (state.train.swing[i] > 0) state.train.swing[i] = Math.max(0, state.train.swing[i] - dtReal);
   const plan = state.train.active;
   const c = ses.court;
+  if (c.shape === 'sphere') {
+    // Küre antrenmanı: robotlar ev yönlerinde (atış yapan kendi başlangıç yönünde), top 3B mutlak
+    const hd = [c.homeDir(0), c.homeDir(1)];
+    let r1 = { dir: hd[0], swing: state.train.swing[0] }, r2 = { dir: hd[1], swing: state.train.swing[1] };
+    if (plan) { const d = plan.fromDir || dirOf(plan.from); if (plan.shooter === 0) r1 = { dir: d, swing: state.train.swing[0] }; else r2 = { dir: d, swing: state.train.swing[1] }; }
+    let ball = null;
+    if (ses.live && ses.ball.active) {
+      const bp = ses.ball.state.pos; ball = [bp[0], bp[1], bp[2]];
+      state.train.traj.push({ x: bp[0], y: bp[1], z: bp[2], f: (plan ? plan.index + 1 : 1), p: plan ? plan.shooter : 0 });
+      if (state.train.traj.length > 500) state.train.traj.shift();
+    }
+    sc.updateFrame({ ball, robots: [r1, r2], traj: state.train.traj, bounceMarks: state.train.marks, pred: null, showTrails: true, showPrediction: false });
+    sc.setHeatVisible(false);
+    sc.updateCamera(dtReal, ball || [0, 0, c.Rc]);
+    sc.render();
+    void ts;
+    return;
+  }
   // robotlar
   const p1 = c.homePos(0), p2 = c.homePos(1);
   let r1 = { x: p1[0], z: p1[1], swing: state.train.swing[0], vx: 0, vz: 0 };
@@ -953,6 +1039,8 @@ function wireEvents() {
     }
   });
   // kort
+  $('setCourtShape').addEventListener('change', () => { syncCourtShapeFields($('setCourtShape').value); updateCourtReadout(); });
+  for (const id of ['setSphereRadius', 'setSphereNetHeight']) $(id).addEventListener('input', updateCourtReadout);
   $('setCourtPreset').addEventListener('change', () => {
     const scales = { moon: 2.0, standard: 1.0, large: 2.5, compact: 0.72 };
     const v = $('setCourtPreset').value; if (scales[v] !== undefined) $('setScale').value = String(scales[v]);
@@ -1025,8 +1113,8 @@ function frame(ts) {
       updateTraining(dtReal, now);
     } else if (state.scene) {
       // menü / ayarlar / kurallar / rapor arka planı
-      state.scene.updateFrame({ ball: null, robots: state.scene.T.robots?.map((r) => ({ x: r.root.position.x, z: r.root.position.z, swing: 0 })) || [], traj: [], bounceMarks: [], pred: null, showTrails: false, showPrediction: false });
-      state.scene.updateCamera(dtReal, [0, 1, 0]);
+      state.scene.updateFrame({ ball: null, robots: state.scene.idleRobots(), traj: [], bounceMarks: [], pred: null, showTrails: false, showPrediction: false });
+      state.scene.updateCamera(dtReal, state.scene.shape === 'sphere' ? [0, 0, state.scene.court.Rc] : [0, 1, 0]);
       state.scene.render();
     }
   } catch (e) {

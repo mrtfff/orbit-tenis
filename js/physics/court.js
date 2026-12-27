@@ -37,6 +37,7 @@ export function courtGeometry(scale = 2, opts = {}) {
   const arenaHalfZ = halfDoubles + runOffSide;
   const maxHeight = Math.max(50, 2.2 * halfLength);
   const c = {
+    shape: 'flat', kind: 'flat',
     scale: s,
     halfLength, halfSingles, halfDoubles, serviceLine,
     netCenter, netPost, netPostOutside, netHalfWidth,

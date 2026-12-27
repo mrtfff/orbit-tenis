@@ -6,9 +6,11 @@ import { BallPhysics } from '../js/physics/ball.js';
 import { solveShot, SHOT_TYPES, SHOT_IDS } from '../js/physics/shots.js';
 import { buildPlanet } from '../js/core/scenarios.js';
 import { TennisMatch } from '../js/rules.js';
-import { TennisEngine, defaultSettings, DEFAULT_PLANET } from '../js/engine.js';
+import { TennisEngine, SphereEngine, createEngine, defaultSettings, DEFAULT_PLANET } from '../js/engine.js';
+import { sphereCourt, sphereDir, sphereAngles, sphereAngleBetween } from '../js/physics/sphere_court.js';
+import { SpherePhysics, solveSphereShot, spinVectorSphere } from '../js/physics/sphere_ball.js';
 import { orbitElements } from '../js/core/elements.js';
-import { TrainingSession, normalizeTraining, trainingSummary, TRAIN_XP_PER_LEVEL } from '../js/training.js';
+import { TrainingSession, SphereTrainingSession, createTraining, normalizeTraining, trainingSummary, TRAIN_XP_PER_LEVEL } from '../js/training.js';
 
 const close = (a, b, tol, msg = '') => assert.ok(Math.abs(a - b) <= tol, `${msg} |${a} - ${b}| = ${Math.abs(a - b)} > ${tol}`);
 
@@ -330,4 +332,273 @@ test('AI eğitimi (antrenman): hızlı ve canlı oturum XP/seviye kazandırır',
   assert.ok(accHi > accLo, `eğitimli robot daha isabetli olmalı: ${accHi.toFixed(2)} vs ${accLo.toFixed(2)}`);
   assert.ok(accHi > 0.7 && accLo > 0.3 && accLo < 0.88, `isabet oranları makul: ${accLo.toFixed(2)} / ${accHi.toFixed(2)}`);
   void sum;
+});
+
+
+// =====================================================================================
+// KÜRE-GEZEGEN KORT (varsayılan)
+// =====================================================================================
+const DEG = Math.PI / 180;
+function sphereEnv(planetDesc, { radius = 15, netHeight = 1.0, surface = 'hard', magnus = true } = {}) {
+  const planet = buildPlanet(planetDesc);
+  const court = sphereCourt({ radius, netHeight });
+  const srf = SURFACES[surface];
+  const phys = new SpherePhysics({ planet, court, surface: srf, magnus });
+  return { planet, court, phys, surface: srf };
+}
+
+test('küre kort geometrisi: R=15 m, yüzey açılımı, yarımküreler, varsayılan ayar ve motor seçimi', () => {
+  const c = sphereCourt({ radius: 15, netHeight: 1.0 });
+  assert.equal(c.shape, 'sphere');
+  close(c.halfLength, 15 * 62 * DEG, 1e-9); close(c.halfSingles, 15 * 30 * DEG, 1e-9); close(c.halfDoubles, 15 * 40 * DEG, 1e-9);
+  close(c.halfLength * 2, 32.46, 0.01); close(c.halfSingles * 2, 15.71, 0.01); close(c.serviceLine, 15 * 62 * DEG * 0.5385, 1e-9);
+  assert.equal(c.netHeight, 1.0); assert.equal(c.Rc, 15);
+  assert.ok(c.inSinglesDir(sphereDir(30 * DEG, 10 * DEG)) && !c.inSinglesDir(sphereDir(30 * DEG, 35 * DEG)) && !c.inSinglesDir(sphereDir(70 * DEG, 0)));
+  assert.equal(c.sideOfDir(sphereDir(-10 * DEG, 0)), 0); assert.equal(c.sideOfDir(sphereDir(10 * DEG, 0)), 1);
+  assert.ok(c.serveDir(0)[0] < 0 && c.serveDir(1)[0] > 0, 'servis yönleri zıt yarımkürelerde');
+  assert.ok(c.homeDir(0)[0] < 0 && c.homeDir(1)[0] > 0);
+  // oyuncular kendi yarımkürelerinden dışarı çıkamaz (file çitine de giremez)
+  const p1 = c.clampDir(0, sphereDir(40 * DEG, 50 * DEG)), a1 = sphereAngles(p1);
+  assert.ok(p1[0] < 0 && Math.abs(a1.beta) <= c.betaMax + 1e-9 && Math.abs(a1.alpha) <= c.alphaMax + 1e-9 && Math.abs(a1.alpha) >= c.alphaNet - 1e-9);
+  const p2 = c.clampDir(1, sphereDir(-40 * DEG, -50 * DEG));
+  assert.ok(p2[0] > 0);
+  // aynı (α,β) → aynı nokta; açıortay; harita koordinatı = Rc·açı
+  close(sphereAngleBetween(sphereDir(-62 * DEG, 0), sphereDir(62 * DEG, 0)) / DEG, 124, 1e-9);
+  const ang = sphereAngles(sphereDir(25 * DEG, -15 * DEG));
+  close(ang.alpha, 25 * DEG, 1e-12); close(ang.beta, -15 * DEG, 1e-12);
+  // varsayılan ayarlar: küre kort, R=15, file 1 m, ince kubbe havası; motor fabrikası
+  const s = defaultSettings();
+  assert.equal(s.court.shape, 'sphere'); assert.equal(s.court.sphereRadius, 15); assert.equal(s.court.sphereNetHeight, 1.0);
+  const eng = createEngine(s, { seed: 1 }); assert.ok(eng instanceof SphereEngine); assert.equal(eng.court.shape, 'sphere');
+  const sf = defaultSettings(); sf.court.shape = 'flat';
+  const engF = createEngine(sf, { seed: 1 }); assert.ok(engF instanceof TennisEngine); assert.equal(engF.court.shape, 'flat');
+});
+
+test('küre fiziği: merkeze doğru Ay çekimi μ=g·R², dairesel yörünge ve kaçış', () => {
+  const vac = sphereEnv({ preset: 'moon' }, { magnus: false });
+  const { phys, court } = vac, Rc = court.Rc;
+  close(phys.g0, 1.6243, 2e-3, 'Ay etkin yüzey çekimi'); close(phys.mu, phys.g0 * Rc * Rc, 1e-9);
+  close(phys.vc, Math.sqrt(phys.g0 * Rc), 1e-9); close(phys.vesc, Math.sqrt(2 * phys.g0 * Rc), 1e-9);
+  close(phys.vc, 4.936, 0.01); close(phys.vesc, 6.981, 0.01);
+  assert.equal(phys.atmoOn, false);
+  // dairesel yörünge: yüzeyden 1.3 m yukarıda (file çitinin üstünde) teğetsel hız = sqrt(μ/r) → sekmeden tur atar
+  const rb = phys.radius, r0 = Rc + rb + 1.3, a0 = -60 * DEG;
+  const n = sphereDir(a0, 0), f = court.frame(a0, 0);
+  const vc = Math.sqrt(phys.mu / r0);
+  const st = phys.makeState(n.map((v) => v * r0), f.eAlpha.map((v) => v * vc), [0, 0, 0]);
+  const pr = phys.predict(st, { maxTime: 12, sampleDt: 0.1, stopAfterBounces: 1 });
+  assert.equal(pr.bounces.length, 0, 'dairesel yörünge yüzeye değmemeli');
+  assert.equal(pr.nets.length, 0, 'yörünge ekvatordaki file çitinin (1 m) üstünden geçmeli');
+  const minAlt = Math.min(...pr.samples.map((s) => Math.hypot(s.x, s.y, s.z) - Rc - rb));
+  assert.ok(minAlt > 1.2, 'yörünge yüzeyden güvenle yüksekte: ' + minAlt);
+  assert.ok(!pr.leftArena, 'kaçmamalı');
+  const rs = pr.samples.map((s) => Math.hypot(s.x, s.y, s.z));
+  assert.ok(Math.max(...rs) < r0 + 0.02 && Math.min(...rs) > r0 - 0.08, `yarıçap korunmalı: ${Math.min(...rs).toFixed(3)}..${Math.max(...rs).toFixed(3)}`);
+  const lastS = pr.samples[pr.samples.length - 1];
+  const swept = sphereAngleBetween(n, sphereAngles([lastS.x, lastS.y, lastS.z]).d) / DEG;
+  assert.ok(swept > 150, `12 s'de büyük açı taramalı (ω≈0.29 rad/s → ~200°): ${swept.toFixed(1)}°`);
+  assert.ok(pr.duration >= 11.9, 'yörünge 12 s boyunca kesintisiz sürmeli');
+  // kaçış hızının üstünde → saha dışı (escapeDist = 90 m)
+  const stEsc = phys.makeState(n.map((v) => v * r0), f.eAlpha.map((v) => v * phys.vesc * 1.05), [0, 0, 0]);
+  const prE = phys.predict(stEsc, { maxTime: 90, sampleDt: 0.5, stopAfterBounces: 1 });
+  assert.ok(prE.leftArena, 'kaçış hızı üstünde top küreden uzaklaşıp saha dışına çıkmalı');
+  assert.equal(prE.bounces.length, 0);
+  // atmosferli varsayılan: yoğunluk yüzeyde ρ₀=0.6, H=8 km ölçeğinde azalır
+  const def = sphereEnv(DEFAULT_PLANET);
+  assert.equal(def.phys.atmoOn, true); close(def.phys.rho0, 0.6, 1e-12);
+  close(def.phys.densityAt(Rc), 0.6, 1e-12, 'yüzeyde ρ₀'); close(def.phys.densityAt(Rc + 8000) / 0.6, Math.exp(-1), 1e-9, 'H=8 km ölçek yüksekliği');
+  assert.equal(def.phys.densityAt(Rc + 25000), 0, 'atmosfer tavanı (20 km) üstünde yoğunluk 0');
+});
+
+test('küre sekmesi + Magnus: düşen top 0.75 ile seker, hava sürüklemesi yavaşlatır, topspin merkeze doğru büker', () => {
+  const { phys, court } = sphereEnv(DEFAULT_PLANET);
+  const Rc = court.Rc, rb = phys.radius;
+  const a = -30 * DEG, n = sphereDir(a, 0);
+  // vakumda serbest düşme: yüzeyden 3 m yukarıdan bırak → çarpma hızı sqrt(2g·3), sekme e=0.75
+  const vac = sphereEnv({ preset: 'moon' });
+  const st = vac.phys.makeState(n.map((v) => v * (Rc + 3)), [0, 0, 0], [0, 0, 0]);
+  const pr = vac.phys.predict(st, { maxTime: 8, sampleDt: 0.05, stopAfterBounces: 1 });
+  assert.equal(pr.bounces.length, 1, 'bir sekme olmalı');
+  const b = pr.bounces[0];
+  close(Math.hypot(...b.pos), Rc + rb, 1e-6, 'sekme yüzeyde (R+rb)');
+  // enerji korunumu (ters-kare çekim): v² = 2μ(1/(R+rb) − 1/(R+3))
+  const vExp = Math.sqrt(2 * vac.phys.mu * (1 / (Rc + rb) - 1 / (Rc + 3)));
+  close(b.vn, vExp, 0.01, 'çarpma hızı enerji korunumuna uygun (ters-kare çekim)');
+  close(b.vn, 2.831, 0.01, 'Ay çekimi (R≈15 m) ile sayısal: 2.83 m/s');
+  close(b.speedAfter / b.speedIn, 0.75, 1e-6, 'restitüsyon e=0.75');
+  assert.ok(b.speedIn > 2.8 && b.speedIn < 2.9, 'vakumda geliş hızı: ' + b.speedIn);
+  // aynı düşüş ince kubbe havasında (ρ₀=0.6): sürükleme hızı düşürür, süre uzar
+  const stA = phys.makeState(n.map((v) => v * (Rc + 3)), [0, 0, 0], [0, 0, 0]);
+  const prA = phys.predict(stA, { maxTime: 8, sampleDt: 0.05, stopAfterBounces: 1 });
+  const bA = prA.bounces[0];
+  assert.ok(bA && bA.speedIn < b.speedIn * 0.995 && bA.speedIn > 2.6, `hava sürüklemesi hızı düşürür: ${bA && bA.speedIn.toFixed(4)} < ${b.speedIn.toFixed(4)}`);
+  assert.ok(bA.t > b.t, 'havada daha uzun düşer');
+  close(bA.speedAfter / bA.speedIn, 0.75, 1e-6, 'hava sekme oranını değiştirmez (saf normal)');
+  // topspin: yatay fırlatılan topun yörüngesi merkeze doğru bükülür (spin yokken daha yüksek kalır)
+  const f = court.frame(a, 0), r0 = Rc + 1.2, v = 4.6, w = 260;
+  const v0 = [f.eBeta[0] * v, f.eBeta[1] * v, f.eBeta[2] * v]; // β yönünde (yukarı) teğetsel
+  const up = f.eBeta; // yüzeye teğet "yukarı" yön (β artışı)
+  const spinTop = spinVectorSphere(v0, n, w), spinZero = spinVectorSphere(v0, n, -w);
+  assert.ok(Math.hypot(...spinTop) > 100 && Math.abs(Math.hypot(...spinTop) - w) < 1e-6);
+  const run = (spin) => { const p = sphereEnv(DEFAULT_PLANET); const s = p.phys.makeState(n.map((q) => q * r0), v0, spin); const pred = p.phys.predict(s, { maxTime: 1.2, sampleDt: 0.02, stopAfterBounces: 1 }); const last = pred.samples[pred.samples.length - 1]; return (last.x * n[0] + last.y * n[1] + last.z * n[2]) - r0; };
+  const dTop = run(spinTop), dBack = run(spinZero), dFlat = run([0, 0, 0]);
+  assert.ok(dTop < dFlat && dFlat < dBack, `Magnus: topspin alçalmalı, backspin yükselmeli (dTop=${dTop.toFixed(3)}, dFlat=${dFlat.toFixed(3)}, dBack=${dBack.toFixed(3)})`);
+  void up;
+});
+
+test('küre vuruş çözücü: 5 vuruş (düz, topspin, slice, lob, smaç) ve servis hedefe düşer', () => {
+  const { phys, court } = sphereEnv(DEFAULT_PLANET);
+  const Rc = court.Rc, rb = phys.radius;
+  const fromDir = sphereDir(-58 * DEG, 0), from = fromDir.map((v) => v * (Rc + 1.1 + rb));
+  for (const id of SHOT_IDS) {
+    const tdir = sphereDir(35 * DEG, 0);
+    const r = solveSphereShot(phys, from, tdir, { shotType: id });
+    assert.ok(r, `${id} çözülemedi`);
+    const errDeg = sphereAngleBetween(r.landingDir, tdir) / DEG;
+    assert.ok(errDeg < 0.4, `${id} hedefe uzak: ${errDeg.toFixed(2)}°`);
+    assert.equal(r.netHit, false, `${id} file çizgisinde`);
+    assert.ok(r.speed > 3 && r.speed < phys.vesc, `${id} hız aralığı: ${r.speed}`);
+    assert.ok(r.flightTime > 1.5 && r.flightTime < 20, `${id} uçuş süresi: ${r.flightTime}`);
+    close(Math.hypot(...r.landing), Rc + rb, 1e-4, 'iniş yüzeyde');
+    if (id !== 'smash') assert.ok(r.clearance > 0.05, `${id} file çiti açıklığı: ${r.clearance}`);
+    assert.ok(r.thetaDeg > -25 && r.thetaDeg < 70, `${id} açı: ${r.thetaDeg}`);
+  }
+  // uzak çapraz köşe (Δ≈114°): düz / topspin / slice çözülür; lob 44° bu menzilde kaçış hızını aşacağı için ~93° hedefte çözülür
+  for (const id of ['flat', 'topspin', 'slice']) {
+    const tdir = sphereDir(56 * DEG, -22 * DEG);
+    const r = solveSphereShot(phys, from, tdir, { shotType: id });
+    assert.ok(r, `${id} uzak köşe çözülemedi`);
+    assert.ok(sphereAngleBetween(r.landingDir, tdir) / DEG < 0.6, `${id} uzak köşe isabeti`);
+    assert.ok(r.clearance > 0.05, `${id} uzak köşe net açıklığı: ${r.clearance}`);
+  }
+  {
+    const tdir = sphereDir(35 * DEG, -20 * DEG);
+    const r = solveSphereShot(phys, from, tdir, { shotType: 'lob' });
+    assert.ok(r, 'lob (35°,-20°) çözülemedi');
+    assert.ok(sphereAngleBetween(r.landingDir, tdir) / DEG < 0.6 && r.clearance > 1, 'lob isabeti ve yüksek net açıklığı');
+  }
+  // topspin merkeze doğru büker: ω, yüzey normali × hız yönünde
+  const rt = solveSphereShot(phys, from, sphereDir(35 * DEG, 0), { shotType: 'topspin' }), rf = solveSphereShot(phys, from, sphereDir(35 * DEG, 0), { shotType: 'flat' });
+  const radT = (rt.spin[0] * from[0] + rt.spin[1] * from[1] + rt.spin[2] * from[2]);
+  const radF = (rf.spin[0] * from[0] + rf.spin[1] * from[1] + rf.spin[2] * from[2]);
+  assert.ok(Math.abs(radF) < 1e-9 && Math.abs(radT) < 1e-9, 'spin vektörü yüzeye teğet (radyal bileşen 0)');
+  // lob düz vuruştan çok daha uzun havada kalır
+  const lob = solveSphereShot(phys, from, sphereDir(35 * DEG, 0), { shotType: 'lob' });
+  assert.ok(lob.flightTime > rf.flightTime * 1.8, `lob daha uzun: ${lob.flightTime.toFixed(2)} vs ${rf.flightTime.toFixed(2)}`);
+  // servis: baseline gerisinden rakip servis kutusuna (yükseltilmiş açıyla)
+  const srvFrom = court.serveDir(0).map((v) => v * (Rc + 1.45 + rb));
+  const sTarget = sphereDir(22 * DEG, 8 * DEG);
+  for (const [st, th] of [['flat', 12], ['topspin', 13]]) {
+    const rs = solveSphereShot(phys, srvFrom, sTarget, { shotType: st, thetaDeg: th });
+    assert.ok(rs, `servis (${st}) çözülemedi`);
+    assert.ok(sphereAngleBetween(rs.landingDir, sTarget) / DEG < 0.6, `servis (${st}) isabeti`);
+    assert.ok(rs.clearance > 0, 'servis file çitini aşmalı');
+  }
+});
+
+test('küre motoru: Ay küre kortta AI-AI tek oyunluk maç tamamlanır (fizik, kurallar, telemetri, ısı, kayıt)', () => {
+  const s = defaultSettings(); s.match.gamesToWin = 1; s.replay.auto = false;
+  const evs = {}; let retoss = 0;
+  const eng = createEngine(s, { seed: 20261227, hooks: { onEvent: (e) => { evs[e.type] = (evs[e.type] || 0) + 1; if (e.type === 'retoss') retoss++; } } });
+  assert.ok(eng instanceof SphereEngine); assert.equal(eng.court.Rc, 15); assert.equal(eng.court.netHeight, 1.0);
+  close(eng.g0, 1.6243, 2e-3); close(eng.phys.mu, eng.g0 * 225, 1e-9);
+  assert.equal(eng.ais.length, 2); assert.equal(eng.ais[0].constructor.name, 'RobotAISphere'); assert.ok(eng.ais[0].side === -1 && eng.ais[1].side === 1);
+  let guard = 0;
+  while (eng.phase !== 'match_over' && guard++ < 4000) {
+    eng.update(0.5);
+    assert.ok(Number.isFinite(eng.ball.state.pos[0]) && Number.isFinite(eng.ball.state.pos[1]) && Number.isFinite(eng.ball.state.pos[2]), 'top konumu NaN olmamalı');
+  }
+  assert.equal(eng.phase, 'match_over', 'maç 2000 sim saniyesi içinde bitmeli');
+  assert.ok(eng.time < 1500, 'tamamlama süresi makul: ' + eng.time);
+  const m = eng.match;
+  assert.ok(m.winner === 0 || m.winner === 1); assert.equal(m.games[m.winner], 1); assert.equal(m.games[1 - m.winner], 0);
+  assert.ok(m.history.length >= 4, 'bir oyun için en az 4 sayı');
+  assert.ok(m.history.every((p) => ['out', 'net', 'ownSide', 'fault', 'doubleBounce', 'returnedBounce', 'leftArenaOut', 'leftArenaAfter'].includes(p.reason)));
+  assert.ok(m.stats.totalHits > 20 && m.stats.maxRallyHits >= 2);
+  assert.ok(m.stats.fastestShot.kmh > 10 && m.stats.fastestShot.kmh < 40, 'küre hızları makul: ' + m.stats.fastestShot.kmh);
+  assert.ok(evs.hit > 20 && evs.bounce > 5 && evs.point === m.history.length && evs.match === 1, JSON.stringify(evs));
+  assert.ok(evs.serve_ready >= m.history.length, 'her sayı servis hazırlığıyla başlar');
+  // ısı haritası + sekme işaretleri + iz (yüzey açılımı & 3B konum)
+  assert.ok(eng.heat.total >= 5, 'ısı verisi toplanmalı: ' + eng.heat.total);
+  assert.ok(eng.allBounces.length >= 5);
+  let inHeat = 0;
+  for (const b of eng.allBounces) {
+    assert.ok(Array.isArray(b.pos) && b.pos.length === 3 && Array.isArray(b.dir) && b.dir.length === 3, 'sekme 3B konum + yön taşır');
+    close(Math.hypot(...b.pos), eng.court.Rc + eng.phys.radius, 0.05, 'sekme yüzeyde');
+    const ang = sphereAngles(b.dir);
+    close(b.x, eng.court.Rc * ang.alpha, 1e-9); close(b.z, eng.court.Rc * ang.beta, 1e-9);
+    assert.ok(Math.hypot(...b.pos) > 0);
+    if (b.x > eng.heat.x0 && b.x < eng.heat.x1 && b.z > eng.heat.z0 && b.z < eng.heat.z1) inHeat++;
+  }
+  assert.equal(eng.heat.total, inHeat, 'ısı haritası yalnızca harita sınırları içindeki sekmeleri sayar');
+  const p0 = eng.pointLog[0];
+  assert.ok(p0.traj.length > 10 && p0.traj.every((t) => Array.isArray(t.pos) && t.pos.length === 3 && Number.isFinite(t.x) && Number.isFinite(t.z)));
+  assert.ok(p0.replay && p0.replay.frames.length > 15);
+  const fr = p0.replay.frames[Math.floor(p0.replay.frames.length / 2)];
+  assert.equal(fr.ball.length, 3); assert.equal(fr.p0.length, 3); assert.equal(fr.p1.length, 3);
+  assert.ok(fr.p0.every(Number.isFinite) && fr.p1.every(Number.isFinite));
+  // telemetri: mini-gezegen merkezli osculating elemanlar
+  const t = eng.telemetry();
+  assert.equal(t.sphere, true); assert.equal(t.planetRadius, 15); close(t.mu, eng.phys.mu, 1e-9);
+  assert.ok(t.els && ['elliptic', 'circular', 'hyperbolic', 'parabolic', 'radial'].includes(t.els.conic));
+  assert.ok(Number.isFinite(t.els.e) && t.els.e >= 0 && t.els.rp !== undefined);
+  assert.ok(Number.isFinite(t.altitude) && Number.isFinite(t.speed) && Math.abs(t.vertical) <= t.speed + 1e-9);
+  assert.ok(t.rpBelowSurface === (t.els.rp !== null && t.els.rp < 15 + eng.phys.radius));
+  // AI vuruş çeşitliliği
+  const sc = eng.ais[0].shotCounts, sc2 = eng.ais[1].shotCounts;
+  const total = Object.values(sc).reduce((a, b) => a + b, 0) + Object.values(sc2).reduce((a, b) => a + b, 0);
+  assert.ok(total >= m.stats.totalHits - m.history.length);
+  assert.ok(sc.flat + sc.topspin + sc.slice + sc2.flat + sc2.topspin + sc2.slice > 10, 'düz/topspin/slice kullanılmalı');
+  assert.ok(retoss <= 6, 'gereksiz atış tekrarı olmamalı: ' + retoss);
+});
+
+test('küre ayarları: Dünya çekimi ve özel R/file motoru değiştirir; antrenman küre oturumu', () => {
+  // Dünya çekimi + özel küre: R=12 m, file 1.2 m, atmosfersiz
+  const s = defaultSettings();
+  s.planet = { preset: 'earth' }; s.court.sphereRadius = 12; s.court.sphereNetHeight = 1.2; s.court.surface = 'clay'; s.court.restitution = 0.6;
+  const eng = createEngine(s, { seed: 3 });
+  close(eng.g0, 9.7803, 0.01, 'Dünya etkin çekimi küreye uygulanır'); close(eng.phys.mu, eng.g0 * 144, 1e-6);
+  close(eng.phys.vc, Math.sqrt(eng.g0 * 12), 1e-9); assert.ok(eng.phys.vc > 10.5, 'Dünya çekiminde yörünge hızı yüksek');
+  assert.equal(eng.court.Rc, 12); assert.equal(eng.court.netHeight, 1.2); close(eng.court.halfLength, 12 * 62 * DEG, 1e-9);
+  close(eng.surface.e, 0.6, 1e-12); assert.equal(eng.surface.id, 'clay');
+  assert.equal(eng.phys.atmoOn, true); close(eng.phys.rho0, 1.225, 1e-12, 'Dünya preseti 1 atm hava getirir');
+  const vacS = defaultSettings(); vacS.planet = { preset: 'moon' }; const vacE = createEngine(vacS, { seed: 3 });
+  assert.equal(vacE.phys.atmoOn, false, 'atmosfersiz Ay presetinde vakum');
+  eng.update(3);
+  const t = eng.telemetry(); assert.equal(t.planetRadius, 12); close(t.mu, eng.g0 * 144, 1e-6);
+  // daha güçlü çekimde top daha çabuk düşer: aynı yükseklikten bırakılan topun ilk sekmesi daha erken
+  const c12 = sphereCourt({ radius: 12, netHeight: 1.2 }), n = sphereDir(-20 * DEG, 0);
+  const pE = new SpherePhysics({ planet: eng.planet, court: c12, surface: eng.surface, magnus: true });
+  const prE = pE.predict(pE.makeState(n.map((v) => v * (12 + 3)), [0, 0, 0], [0, 0, 0]), { maxTime: 6, stopAfterBounces: 1 });
+  const envM = sphereEnv({ preset: 'moon' }, { radius: 12, netHeight: 1.2 });
+  const prM = envM.phys.predict(envM.phys.makeState(n.map((v) => v * (12 + 3)), [0, 0, 0], [0, 0, 0]), { maxTime: 6, stopAfterBounces: 1 });
+  assert.ok(prE.bounces[0].t < prM.bounces[0].t * 0.6, `Dünya'da düşüş daha hızlı: ${prE.bounces[0].t.toFixed(2)} vs ${prM.bounces[0].t.toFixed(2)}`);
+  // antrenman fabrikası: küre → SphereTrainingSession
+  const tr = normalizeTraining({});
+  const ses = createTraining(defaultSettings(), tr, { seed: 4242, hooks: { onEvent: () => {} } });
+  assert.ok(ses instanceof SphereTrainingSession); assert.equal(ses.targets.length, 6);
+  assert.ok(ses.targets.every((tg) => Math.abs(tg.alpha) < 62 * DEG && Math.abs(tg.beta) < 30 * DEG && tg.dir.length === 3 && tg.r > 1));
+  assert.equal(ses.targets.filter((t) => t.side === 0).length, 3); assert.equal(ses.targets.filter((t) => t.side === 1).length, 3);
+  const sum = ses.fastTrain(24);
+  assert.equal(sum.shots, 24); assert.equal(tr.p1.shots + tr.p2.shots, 24); assert.equal(tr.p1.shots, 12);
+  assert.ok(sum.hits >= 14 && sum.hits <= 24, 'küre antrenmanı isabetli ama kusursuz değil: ' + sum.hits);
+  assert.ok(sum.xp > 0 && tr.p1.xp + tr.p2.xp === sum.xp); assert.ok(tr.p1.level >= 1 || tr.p2.level >= 1);
+  const ts = trainingSummary(tr); assert.ok(ts.p1.acc > 30 && ts.p1.acc <= 100);
+  // canlı küre antrenmanı: 4 atış izlenir, yüzeyde sekme işaretleri üretilir
+  const tr2 = normalizeTraining({});
+  const ses2 = createTraining(defaultSettings(), tr2, { seed: 5, hooks: { onEvent: () => {} } });
+  ses2.reset(4);
+  let tt = 0, marks = 0;
+  while (ses2.phase !== 'done' && tt < 120) { ses2.update(1 / 30); tt += 1 / 30; }
+  assert.equal(ses2.phase, 'done', 'canlı küre oturumu bitmeli');
+  assert.equal(ses2.results.length, 4);
+  for (const r of ses2.results) {
+    assert.ok(Array.isArray(r.landingPos) && r.landingPos.length === 3 && Array.isArray(r.landingDir));
+    close(Math.hypot(...r.landingPos), 15 + 0.0335, 1e-3, 'canlı atış yüzeyde durur');
+    const ang = sphereAngles(r.landingDir); close(r.landing[0], 15 * ang.alpha, 1e-9); close(r.landing[1], 15 * ang.beta, 1e-9);
+    assert.ok(Number.isFinite(r.dist) && Number.isFinite(r.xpGain));
+    if (r.hit) marks++;
+  }
+  assert.equal(ses2.results.length, 4);
+  void marks;
 });

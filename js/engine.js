@@ -9,6 +9,7 @@ import { BallPhysics } from './physics/ball.js';
 import { solveShot } from './physics/shots.js';
 import { TennisMatch } from './rules.js';
 import { RobotAI } from './ai.js';
+import { SphereEngine } from './engine_sphere.js';
 import { mulberry32 } from './physics/rand.js';
 
 /** Varsayılan Ay kurulumu: Ay preseti + ince kubbe havası (ρ0=0.6 kg/m³, H=8 km, tavan 20 km). */
@@ -21,7 +22,9 @@ export function defaultSettings() {
   return {
     version: 1,
     planet: JSON.parse(JSON.stringify(DEFAULT_PLANET)),
-    court: { scale: 2.0, netHeight: 0.914, surface: 'hard', restitution: null, friction: null },
+    // shape: 'sphere' = küre-gezegen kortu (varsayılan; Rc = sphereRadius, ekvator filesi = sphereNetHeight)
+    //        'flat'   = klasik düz kort (scale × 23.77 m, netHeight)
+    court: { shape: 'sphere', sphereRadius: 15, sphereNetHeight: 1.0, scale: 2.0, netHeight: 0.914, surface: 'hard', restitution: null, friction: null },
     ball: { mass: 0.057, radius: 0.0335, drag_coefficient: 0.55 },
     magnus: true,
     ai: { difficulty: 'normal' },
@@ -34,6 +37,12 @@ export function defaultSettings() {
 
 export const PHASE_SETUP = 'setup', PHASE_SERVE = 'serve', PHASE_RALLY = 'rally', PHASE_POINT_OVER = 'point_over',
   PHASE_GAME_OVER = 'game_over', PHASE_MATCH_OVER = 'match_over', PHASE_IDLE = 'idle';
+
+/** Kort şekline göre motor: 'sphere' → SphereEngine (küre-gezegen), 'flat' → TennisEngine (düz kort). */
+export function createEngine(settings, opts = {}) {
+  return (settings?.court?.shape === 'flat') ? new TennisEngine(settings, opts) : new SphereEngine(settings, opts);
+}
+export { SphereEngine };
 
 export class TennisEngine {
   constructor(settings, { hooks = {}, seed = 20261227, names = ['ORBIT-1', 'ORBIT-2'] } = {}) {

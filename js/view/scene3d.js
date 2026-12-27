@@ -1,9 +1,15 @@
-// Three.js 3B sahne: Minimal CAD estetiğinde Ay kubbesi kortu, Dünya + yıldızlar, robotlar,
-// net, çizgiler, top + renkli uçuş izi, sekme işaretleri, tahmin çizgisi, ısı haritası, antrenman hedefleri.
-// Koordinatlar fizikle aynı: x = kort boyu, y = yukarı, z = en (metre).
+// Three.js 3B sahne: Minimal CAD estetiğinde kort (KÜRE-GEZEGEN ya da düz), Dünya + yıldızlar, robotlar,
+// file, çizgiler, top + renkli uçuş izi, sekme işaretleri, tahmin çizgisi, ısı haritası, antrenman hedefleri.
+// Düz kort koordinatları fizikle aynı: x = kort boyu, y = yukarı, z = en (metre).
+// Küre kort: küre merkezi orijin; yüzey noktası (α,β) → dir(α,β)·Rc (sphere_court.js). Top/iz/tahmin 3B mutlak.
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { sphereDir, sphereAngles, sphereAngleBetween } from '../physics/sphere_court.js';
+
+const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _m4 = new THREE.Matrix4(), _q1 = new THREE.Quaternion();
+const _Z = new THREE.Vector3(0, 0, 1), _Y = new THREE.Vector3(0, 1, 0);
+function dirOf(p) { const n = Math.hypot(p[0], p[1], p[2]) || 1; return [p[0] / n, p[1] / n, p[2] / n]; }
 
 const COL = {
   p1: 0x4fd1ff, p2: 0xff8a4c, ball: 0xe9ff4d, rail: 0x3d5f8c,
@@ -27,6 +33,8 @@ export class Scene3D {
     this._lastPredKey = '';
     this._targetsVisible = false;
     this._heatVisible = false;
+    this.shape = 'flat'; this._idleDirs = null; this._idleFlat = null;
+    this._sphereAtmo = null; this._matNet = null;
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -68,9 +76,27 @@ export class Scene3D {
   }
 
   // ------------------------------------------------------------------ dünya kurulumu
-  /** Gezegen/kort değişince sahneyi yeniden kurar. */
+  /** Gezegen/kort değişince sahneyi yeniden kurar (küre-gezegen ya da düz kort). */
   setWorld(planet, court, surface) {
     this.planet = planet; this.court = court; this.surface = surface;
+    this.shape = court && court.shape === 'sphere' ? 'sphere' : 'flat';
+    this._orbitSaved = null;
+    this._clearWorld();
+    if (this.shape === 'sphere') { this._buildSphereWorld(planet, court, surface); return; }
+    this._buildFlatWorld(planet, court, surface);
+  }
+  _clearWorld() {
+    const disposeGroup = (g) => {
+      g.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) { const mats = Array.isArray(o.material) ? o.material : [o.material]; for (const m of mats) { if (m.map && m.map.isCanvasTexture) m.map.dispose(); m.dispose(); } } });
+    };
+    disposeGroup(this.worldGroup); disposeGroup(this.dynamicGroup);
+    while (this.worldGroup.children.length) this.worldGroup.remove(this.worldGroup.children[0]);
+    while (this.dynamicGroup.children.length) this.dynamicGroup.remove(this.dynamicGroup.children[0]);
+    this.T = { ball: null, robots: [], trajLine: null, predLine: null, predRing: null, predDot: null, bounceGroup: null, targetGroup: null, heatPlane: null };
+    this._idleDirs = null; this._idleFlat = null; this._predCap = 90;
+    this._lastBounceCount = -1; this._lastPredKey = '';
+  }
+  _buildFlatWorld(planet, court, surface) {
     // eski dünyayı temizle
     const disposeGroup = (g) => {
       g.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) { const mats = Array.isArray(o.material) ? o.material : [o.material]; for (const m of mats) { if (m.map && m.map.isCanvasTexture) m.map.dispose(); m.dispose(); } } });
@@ -138,8 +164,255 @@ export class Scene3D {
     this.sun.position.set(38, 62, 30).setLength(Math.max(120, sc * 1.8));
     this.sun.target.position.set(0, 0, 0); this.worldGroup.add(this.sun.target);
 
+    this._idleFlat = [court.homePos(0), court.homePos(1)];
     this._fitOrbit(true);
     this.resize();
+  }
+
+  // ================================================================== KÜRE KORT DÜNYASI
+  /** (α,β) dikdörtgeni üzerinde küre yüzey parçası: uv = (u∈[0,1] α boyunca, v∈[0,1] β boyunca). */
+  _sphereGridGeometry(R, a0, a1, b0, b1, segA = 48, segB = 32, off = 0, uvFn = null) {
+    const pos = [], nor = [], uv = [], idx = [];
+    for (let j = 0; j <= segB; j++) {
+      const v = j / segB, beta = b0 + (b1 - b0) * v;
+      for (let i = 0; i <= segA; i++) {
+        const u = i / segA, alpha = a0 + (a1 - a0) * u;
+        const d = sphereDir(alpha, beta);
+        pos.push(d[0] * (R + off), d[1] * (R + off), d[2] * (R + off));
+        nor.push(d[0], d[1], d[2]);
+        if (uvFn) uv.push(...uvFn(u, v, alpha, beta)); else uv.push(u, v);
+        if (i < segA && j < segB) {
+          const a = j * (segA + 1) + i, b = a + 1, c = a + segA + 1, e = c + 1;
+          idx.push(a, b, c, b, e, c);
+        }
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    return geo;
+  }
+
+  /** Küre yüzeyi üzerinde eğri şerit (çizgi): dirs = (N+1) birim yön dizisi. */
+  _sphereRibbon(dirs, width, color, R, off = 0.022, opacity = 1) {
+    const n = dirs.length; if (n < 2) return null;
+    const pos = new Float32Array(n * 2 * 3), idx = [];
+    for (let i = 0; i < n; i++) {
+      const d = dirs[i];
+      const a = dirs[Math.max(0, i - 1)], b = dirs[Math.min(n - 1, i + 1)];
+      let tx = b[0] - a[0], ty = b[1] - a[1], tz = b[2] - a[2];
+      // teğeti yüzeye izdüşür
+      const dt = tx * d[0] + ty * d[1] + tz * d[2]; tx -= dt * d[0]; ty -= dt * d[1]; tz -= dt * d[2];
+      const tl = Math.hypot(tx, ty, tz) || 1; tx /= tl; ty /= tl; tz /= tl;
+      // perp = d × t
+      let px = d[1] * tz - d[2] * ty, py = d[2] * tx - d[0] * tz, pz = d[0] * ty - d[1] * tx;
+      const pl = Math.hypot(px, py, pz) || 1; px /= pl; py /= pl; pz /= pl;
+      const rad = R + off, hw = width / 2;
+      pos[i * 6] = d[0] * rad + px * hw; pos[i * 6 + 1] = d[1] * rad + py * hw; pos[i * 6 + 2] = d[2] * rad + pz * hw;
+      pos[i * 6 + 3] = d[0] * rad - px * hw; pos[i * 6 + 4] = d[1] * rad - py * hw; pos[i * 6 + 5] = d[2] * rad - pz * hw;
+      if (i < n - 1) { const a0 = i * 2; idx.push(a0, a0 + 1, a0 + 2, a0 + 1, a0 + 3, a0 + 2); }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setIndex(idx);
+    const mat = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: opacity < 1, opacity });
+    const m = new THREE.Mesh(geo, mat); this.worldGroup.add(m); return m;
+  }
+  /** α = sabit (β, b0→b1) eğrisi. */
+  _arcConstA(a, b0, b1, segs = 64) { const out = []; for (let i = 0; i <= segs; i++) out.push(sphereDir(a, b0 + (b1 - b0) * i / segs)); return out; }
+  /** β = sabit (α, a0→a1) eğrisi. */
+  _arcConstB(b, a0, a1, segs = 64) { const out = []; for (let i = 0; i <= segs; i++) out.push(sphereDir(a0 + (a1 - a0) * i / segs, b)); return out; }
+
+  /** Küre zemin dokusu: koyu uzay-çeliği + ince enlem/boylam (α,β) CAD ızgarası. */
+  _sphereBaseTexture() {
+    const W = 1024, H = 512, cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d');
+    const grd = g.createLinearGradient(0, 0, 0, H); grd.addColorStop(0, '#0b1a2e'); grd.addColorStop(0.5, '#0f2238'); grd.addColorStop(1, '#0b1a2e');
+    g.fillStyle = grd; g.fillRect(0, 0, W, H);
+    // hafif prosedürel doku (kayalık/regolit hissi)
+    const rnd = rngFrom(hashSeed(this.planet?.name || 'moon') ^ 0x51f3);
+    for (let i = 0; i < 900; i++) {
+      const x = rnd() * W, y = rnd() * H, r = 1 + rnd() * 5;
+      g.fillStyle = rnd() < 0.5 ? 'rgba(120,160,210,0.035)' : 'rgba(0,0,0,0.06)';
+      g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+    }
+    // ızgara: α = sabit (dikey), β = sabit (yatay)
+    g.lineWidth = 1;
+    for (let a = -90; a <= 90; a += 6) { const x = (a + 90) / 180 * W; g.strokeStyle = a === 0 ? 'rgba(90,150,220,0.4)' : 'rgba(70,120,190,0.20)'; g.beginPath(); g.moveTo(x + 0.5, 0); g.lineTo(x + 0.5, H); g.stroke(); }
+    for (let b = -180; b <= 180; b += 12) { const y = (b + 180) / 360 * H; g.strokeStyle = b === 0 ? 'rgba(90,150,220,0.45)' : 'rgba(70,120,190,0.18)'; g.beginPath(); g.moveTo(0, y + 0.5); g.lineTo(W, y + 0.5); g.stroke(); }
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+    return tex;
+  }
+
+  /** Ekvator file çiti: x=0 düzleminde Rc ≤ ρ ≤ Rc+hNet halkası; uv: u çevre boyunca, v dışa doğru. */
+  _makeNetRingGeometry(Rc, hNet, segs = 288) {
+    const pos = [], uv = [], idx = [];
+    for (let i = 0; i <= segs; i++) {
+      const b = -Math.PI + 2 * Math.PI * i / segs; const sb = Math.sin(b), cb = Math.cos(b);
+      pos.push(0, Rc * sb, Rc * cb, 0, (Rc + hNet) * sb, (Rc + hNet) * cb);
+      uv.push(i / segs, 0, i / segs, 1);
+      if (i < segs) { const a = i * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setIndex(idx); geo.computeVertexNormals();
+    return geo;
+  }
+
+  _buildSphereWorld(planet, court, surface) {
+    const Rc = court.Rc, hNet = court.netHeight, aL = court.alphaL, bS = court.betaS, bD = court.betaD, aS = court.alphaS;
+    const aMax = court.alphaMax, bMax = court.betaMax, lw = Math.max(0.055, 0.0035 * Rc);
+    const isEarth = /d(ü|u)nya|earth/i.test(planet.name || '');
+    this._buildSky(planet, isEarth);
+
+    // --- gezegen gövdesi (ızgara dokulu küre)
+    const baseMat = new THREE.MeshStandardMaterial({ map: this._sphereBaseTexture(), color: 0xbfd4f0, roughness: 0.94, metalness: 0.06 });
+    const base = new THREE.Mesh(this._sphereGridGeometry(Rc, -Math.PI / 2, Math.PI / 2, -Math.PI, Math.PI, 96, 96, 0), baseMat);
+    base.receiveShadow = true; this.worldGroup.add(base);
+    // --- oyun alanı apronu (açılımda arena sınırı)
+    const apronMat = new THREE.MeshStandardMaterial({ color: COL.apron, roughness: 0.95, metalness: 0.02, polygonOffset: true, polygonOffsetFactor: -1 });
+    const apron = new THREE.Mesh(this._sphereGridGeometry(Rc, -aMax, aMax, -bMax, bMax, 72, 56, 0.006), apronMat);
+    apron.receiveShadow = true; this.worldGroup.add(apron);
+    // --- oyun zemini (çiftler alanı)
+    const surfColor = SURFACE_COLORS[surface?.id] ?? SURFACE_COLORS.hard;
+    const courtMat = new THREE.MeshStandardMaterial({ color: surfColor, roughness: surface?.id === 'energy' ? 0.5 : 0.92, metalness: 0.04, emissive: surface?.id === 'energy' ? 0x072033 : 0x000000, emissiveIntensity: 0.4, polygonOffset: true, polygonOffsetFactor: -2 });
+    const courtMesh = new THREE.Mesh(this._sphereGridGeometry(Rc, -aL, aL, -bD, bD, 72, 56, 0.012), courtMat);
+    courtMesh.receiveShadow = true; this.worldGroup.add(courtMesh);
+    // --- çizgiler (yüzey üzerinde şeritler)
+    const oLine = 0.024;
+    for (const z of [-bS, bS]) this._sphereRibbon(this._arcConstB(z, -aL, aL, 72), lw, COL.line, Rc, oLine);
+    for (const z of [-bD, bD]) this._sphereRibbon(this._arcConstB(z, -aL, aL, 72), lw, COL.line, Rc, oLine);
+    for (const x of [-aL, aL]) this._sphereRibbon(this._arcConstA(x, -bD, bD, 64), lw, COL.line, Rc, oLine);
+    for (const x of [-aS, aS]) this._sphereRibbon(this._arcConstA(x, -bS, bS, 56), lw, COL.line, Rc, oLine);
+    this._sphereRibbon(this._arcConstB(0, -aS, aS, 56), lw, COL.line, Rc, oLine);
+    for (const x of [-aL, aL]) this._sphereRibbon(this._arcConstA(x, -0.12 / Rc, 0.12 / Rc, 8), lw, COL.line, Rc, oLine); // orta işaretleri
+    // file hattı (yüzeyde ince)
+    this._sphereRibbon(this._arcConstA(0, -bMax, bMax, 96), lw * 0.7, 0x9fb6d6, Rc, 0.02);
+    // arena sınırı (mavi ince çerçeve)
+    const railW = 0.05, oRail = 0.02;
+    for (const s of [-1, 1]) {
+      this._sphereRibbon(this._arcConstB(s * bMax, -aMax, aMax, 80), railW, COL.rail, Rc, oRail, 0.9);
+      this._sphereRibbon(this._arcConstA(s * aMax, -bMax, bMax, 72), railW, COL.rail, Rc, oRail, 0.9);
+    }
+    // --- ince kubbe atmosferi (atmosfer açıksa görünür ışık halesi)
+    if (planet.atmosphere && planet.atmosphere.enabled) {
+      const halo = new THREE.Mesh(new THREE.SphereGeometry(Rc * 1.085, 48, 32), new THREE.MeshBasicMaterial({ color: 0x4fd1ff, transparent: true, opacity: 0.05, side: THREE.BackSide, depthWrite: false, blending: THREE.AdditiveBlending }));
+      halo.renderOrder = -1; this.worldGroup.add(halo); this._sphereAtmo = halo;
+    } else this._sphereAtmo = null;
+
+    // --- ekvator file çiti (x=0 halkası)
+    {
+      const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 128; const g = cv.getContext('2d');
+      g.clearRect(0, 0, 1024, 128);
+      g.strokeStyle = 'rgba(205, 225, 250, 0.62)'; g.lineWidth = 1.2;
+      for (let x = 0; x <= 1024; x += 8) { g.beginPath(); g.moveTo(x + 0.5, 0); g.lineTo(x + 0.5, 128); g.stroke(); }
+      for (let y = 0; y <= 128; y += 8) { g.beginPath(); g.moveTo(0, y + 0.5); g.lineTo(1024, y + 0.5); g.stroke(); }
+      g.fillStyle = '#f4f8ff'; g.fillRect(0, 0, 1024, 9);
+      const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+      const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, depthWrite: false, alphaTest: 0.02 });
+      const mesh = new THREE.Mesh(this._makeNetRingGeometry(Rc, hNet, 288), mat); mesh.name = 'NetRing'; mesh.renderOrder = 2; this.worldGroup.add(mesh);
+      const rimMat = new THREE.MeshBasicMaterial({ color: 0xffb066 });
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(Rc + hNet, 0.045, 8, 256), rimMat); rim.rotation.y = Math.PI / 2; this.worldGroup.add(rim);
+      const rim2 = new THREE.Mesh(new THREE.TorusGeometry(Rc + 0.04, 0.035, 8, 256), new THREE.MeshBasicMaterial({ color: 0xe8f0ff })); rim2.rotation.y = Math.PI / 2; this.worldGroup.add(rim2);
+      // orta gergi halkası
+      const rim3 = new THREE.Mesh(new THREE.TorusGeometry(Rc + hNet * 0.5, 0.014, 6, 256), new THREE.MeshBasicMaterial({ color: 0xdfe9f7, transparent: true, opacity: 0.55 })); rim3.rotation.y = Math.PI / 2; this.worldGroup.add(rim3);
+    }
+    // --- robotlar (küre yüzeyinde, manyetik tabanlar)
+    this.T.robots = [this._makeRobot(COL.p1, -1), this._makeRobot(COL.p2, 1)];
+    for (const r of this.T.robots) r.root.scale.setScalar(1.3); // küçük gezegende daha görünür
+    this._idleDirs = [court.homeDir(0), court.homeDir(1)];
+    for (let i = 0; i < 2; i++) {
+      const r = this.T.robots[i]; this.dynamicGroup.add(r.root);
+      this._placeRobotSphere(r, this._idleDirs[i], 0, i);
+    }
+    // --- top
+    this._buildBall(); this.T.ball.scale.setScalar(1.3);
+    // --- dinamik yardımcılar
+    this._buildDynamicHelpersSphere(court);
+    // gölge kamerası (küre çevresini kapsar)
+    const sc = Rc * 1.85;
+    const cam = this.sun.shadow.camera; cam.left = -sc; cam.right = sc; cam.top = sc; cam.bottom = -sc; cam.near = 1; cam.far = Rc * 12; cam.updateProjectionMatrix();
+    this.sun.position.set(0.42, 0.78, 0.62).normalize().multiplyScalar(Rc * 4.2);
+    this.sun.target.position.set(0, 0, 0); this.worldGroup.add(this.sun.target);
+    // orbit kontrolleri küreye göre
+    this.controls.minDistance = Rc * 1.15; this.controls.maxDistance = Rc * 9; this.controls.target.set(0, 0, Rc * 0.25);
+    this._sphereAtmo && (this._sphereAtmo.visible = true);
+    this._fitOrbit(true);
+    this.resize();
+  }
+
+  _buildDynamicHelpersSphere(court) {
+    const Rc = court.Rc;
+    // uçuş izi
+    const pos = new Float32Array(this._trajCap * 3), col = new Float32Array(this._trajCap * 3);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(col, 3)); geo.setDrawRange(0, 0);
+    const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.95 }));
+    line.frustumCulled = false; this.dynamicGroup.add(line); this.T.trajLine = line;
+    // tahmin çizgisi (3B noktalar)
+    const NP = 140;
+    const pgeo = new THREE.BufferGeometry(); pgeo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(3 * NP), 3)); pgeo.setDrawRange(0, 0);
+    const pline = new THREE.Line(pgeo, new THREE.LineDashedMaterial({ color: 0x9be8ff, dashSize: 0.42, gapSize: 0.3, transparent: true, opacity: 0.9 }));
+    pline.frustumCulled = false; pline.visible = false; this.dynamicGroup.add(pline); this.T.predLine = pline; this._predCap = NP;
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.56, 40), new THREE.MeshBasicMaterial({ color: 0x45d483, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false }));
+    ring.visible = false; this.dynamicGroup.add(ring); this.T.predRing = ring;
+    this.T.predDot = new THREE.Mesh(new THREE.CircleGeometry(0.12, 16), new THREE.MeshBasicMaterial({ color: 0x45d483, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false }));
+    this.T.predDot.visible = false; this.dynamicGroup.add(this.T.predDot);
+    this.T.bounceGroup = new THREE.Group(); this.dynamicGroup.add(this.T.bounceGroup);
+    // ısı haritası: küre yüzeyine oturan eğri yama (doku app'ten gelir)
+    const heat = new THREE.Mesh(this._sphereGridGeometry(Rc + 0.05, -court.alphaL - 0.15, court.alphaL + 0.15, -court.betaS - 0.15, court.betaS + 0.15, 8, 8, 0), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.86, depthWrite: false, side: THREE.DoubleSide }));
+    heat.visible = false; heat.renderOrder = 1; this.dynamicGroup.add(heat); this.T.heatPlane = heat;
+    this.T.targetGroup = new THREE.Group(); this.T.targetGroup.visible = false; this.dynamicGroup.add(this.T.targetGroup);
+  }
+
+  /** Robotu küre yüzeyine yerleştirir: ayaklar dir·(Rc+…), yukarı = radyal, ön = fileye doğru (∓eAlpha). */
+  _placeRobotSphere(r, dir, swing, i, bob = 0) {
+    const c = this.court; if (!c || c.shape !== 'sphere') return;
+    const ang = sphereAngles(dir), f = c.frame(ang.alpha, ang.beta);
+    const toNet = r.side < 0 ? 1 : -1;
+    const fx = f.eAlpha[0] * toNet, fy = f.eAlpha[1] * toNet, fz = f.eAlpha[2] * toNet;
+    // right = forward × up
+    const rx = fy * dir[2] - fz * dir[1], ry = fz * dir[0] - fx * dir[2], rz = fx * dir[1] - fy * dir[0];
+    _m4.makeBasis(_v1.set(fx, fy, fz), _v2.set(dir[0], dir[1], dir[2]), _v3.set(rx, ry, rz));
+    r.root.quaternion.setFromRotationMatrix(_m4);
+    const rad = c.Rc + 0.035 + bob;
+    r.root.position.set(dir[0] * rad, dir[1] * rad, dir[2] * rad);
+    void swing; void i;
+  }
+
+  /** Antrenman hedefleri (küre yüzeyinde halkalar). */
+  _setTargetsSphere(targets, activeIdx) {
+    const c = this.court, Rc = c.Rc, grp = this.T.targetGroup;
+    targets.forEach((tg, i) => {
+      const active = i === activeIdx, col = active ? 0x45d483 : 0x4fd1ff;
+      const d = tg.dir; const chord = 2 * Rc * Math.sin((tg.r / Rc) / 2);
+      const q = new THREE.Quaternion().setFromUnitVectors(_Z, _v1.set(d[0], d[1], d[2]).clone());
+      const rad = Rc + 0.06;
+      const ring = new THREE.Mesh(new THREE.RingGeometry(chord * 0.86, chord, 44), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: active ? 0.95 : 0.5, side: THREE.DoubleSide, depthWrite: false }));
+      ring.position.set(d[0] * rad, d[1] * rad, d[2] * rad); ring.quaternion.copy(q); grp.add(ring);
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(chord * 0.84, 36), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: active ? 0.16 : 0.05, side: THREE.DoubleSide, depthWrite: false }));
+      disc.position.copy(ring.position); disc.quaternion.copy(q); grp.add(disc);
+      const f = c.frameOfDir(d), cb = chord * 0.35;
+      const cross = new THREE.Line(new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(d[0] * rad + f.eBeta[0] * cb, d[1] * rad + f.eBeta[1] * cb, d[2] * rad + f.eBeta[2] * cb),
+        new THREE.Vector3(d[0] * rad - f.eBeta[0] * cb, d[1] * rad - f.eBeta[1] * cb, d[2] * rad - f.eBeta[2] * cb),
+        new THREE.Vector3(d[0] * rad + f.eAlpha[0] * cb, d[1] * rad + f.eAlpha[1] * cb, d[2] * rad + f.eAlpha[2] * cb),
+        new THREE.Vector3(d[0] * rad - f.eAlpha[0] * cb, d[1] * rad - f.eAlpha[1] * cb, d[2] * rad - f.eAlpha[2] * cb),
+      ]), new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: 0.8 }));
+      grp.add(cross);
+      if (active) {
+        const h = Rc * 0.32;
+        const beam = new THREE.Mesh(new THREE.CylinderGeometry(chord * 0.8, chord * 0.8, h, 24, 1, true), new THREE.MeshBasicMaterial({ color: 0x45d483, transparent: true, opacity: 0.07, side: THREE.DoubleSide, depthWrite: false }));
+        beam.position.set(d[0] * (Rc + h / 2), d[1] * (Rc + h / 2), d[2] * (Rc + h / 2));
+        beam.quaternion.setFromUnitVectors(_Y, _v1.set(d[0], d[1], d[2]).clone()); grp.add(beam);
+      }
+    });
+  }
+
+  /** Boşta (menü/önizleme) robot konumları — aktif şekle uygun. */
+  idleRobots() {
+    if (this.shape === 'sphere' && this._idleDirs) return this._idleDirs.map((d) => ({ dir: d, swing: 0 }));
+    if (this._idleFlat) return this._idleFlat.map((h) => ({ x: h[0], z: h[1], swing: 0 }));
+    return [];
   }
 
   _buildSky(planet, isEarth) {
@@ -356,6 +629,13 @@ export class Scene3D {
     const tex = new THREE.CanvasTexture(canvas); tex.colorSpace = THREE.SRGBColorSpace; tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearFilter;
     if (plane.material.map) plane.material.map.dispose();
     plane.material.map = tex; plane.material.needsUpdate = true;
+    if (this.shape === 'sphere') {
+      // Isı canvas'ı (mx, mz) düzlemini kaplar: α = mx/Rc, β = mz/Rc. uv: u α boyunca, v β1→β0 (flipY).
+      const Rc = this.court.Rc, a0 = bounds.x0 / Rc, a1 = bounds.x1 / Rc, b0 = bounds.z0 / Rc, b1 = bounds.z1 / Rc;
+      const geo = this._sphereGridGeometry(Rc + 0.05, a0, a1, b0, b1, 56, 36, 0, (u, v) => [u, 1 - v]);
+      plane.geometry.dispose(); plane.geometry = geo;
+      return;
+    }
     const w = bounds.x1 - bounds.x0, d = bounds.z1 - bounds.z0;
     plane.scale.set(w, d, 1); plane.position.set((bounds.x0 + bounds.x1) / 2, 0.04, (bounds.z0 + bounds.z1) / 2);
   }
@@ -366,6 +646,12 @@ export class Scene3D {
     const grp = this.T.targetGroup;
     if (grp) { this.dynamicGroup.remove(grp); grp.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); }
     const g = new THREE.Group(); g.visible = this._targetsVisible;
+    if (this.shape === 'sphere') {
+      this.T.targetGroup = g; this.dynamicGroup.add(g);
+      this._setTargetsSphere(targets, activeIdx);
+      g.visible = this._targetsVisible;
+      return;
+    }
     targets.forEach((tg, i) => {
       const active = i === activeIdx;
       const col = active ? 0x45d483 : 0x4fd1ff;
@@ -403,12 +689,16 @@ export class Scene3D {
       for (let i = 0; i < T.robots.length && i < data.robots.length; i++) {
         const r = T.robots[i], d = data.robots[i]; if (!d) continue;
         r.root.visible = d.visible !== false;
-        r.root.position.x = d.x; r.root.position.z = d.z;
         // hareket sallanması & vuruş animasyonu
         const sp = Math.hypot(d.vx || 0, d.vz || 0);
         const bob = sp > 0.3 ? Math.sin(this.clock * 11 + i) * 0.025 : Math.sin(this.clock * 2.2 + i * 1.7) * 0.008;
-        r.root.position.y = bob;
-        r.root.rotation.x = Math.min(0.18, sp * 0.03) * (r.side < 0 ? 1 : 1); // hafif öne eğilme
+        if (this.shape === 'sphere') {
+          if (d.dir) this._placeRobotSphere(r, d.dir, d.swing, i, bob); // manyetik tabanlar küre yüzeyinde
+        } else {
+          r.root.position.x = d.x; r.root.position.z = d.z;
+          r.root.position.y = bob;
+          r.root.rotation.x = Math.min(0.18, sp * 0.03); // hafif öne eğilme
+        }
         const sw = Math.max(0, d.swing || 0); const maxSw = 0.34;
         const ph = sw > 0 ? 1 - sw / maxSw : 1;
         // kol açısı: dinlenmede hafif yukarı, vuruşta geriye çekilip öne savrulur
@@ -430,7 +720,9 @@ export class Scene3D {
         const start = traj.length - n;
         const posA = tl.geometry.attributes.position, colA = tl.geometry.attributes.color;
         for (let k = 0; k < n; k++) {
-          const s = traj[start + k]; posA.array[k * 3] = s.x; posA.array[k * 3 + 1] = s.y; posA.array[k * 3 + 2] = s.z;
+          const s = traj[start + k]; // küre motoru: pos = 3B mutlak; düz motor / tekrar / antrenman: x,y,z
+          const sx = s.pos ? s.pos[0] : s.x, sy = s.pos ? s.pos[1] : s.y, sz = s.pos ? s.pos[2] : s.z;
+          posA.array[k * 3] = sx; posA.array[k * 3 + 1] = sy; posA.array[k * 3 + 2] = sz;
           // renk: vuran oyuncuya göre (P0 turkuaz, P1 turuncu); eski uçuşlar soluk
           const owner = s.p === 1 ? 1 : 0;
           const lastFlight = traj[traj.length - 1].f;
@@ -449,6 +741,18 @@ export class Scene3D {
       marks.forEach((m) => {
         const col = m.valid === false ? 0xf87171 : 0x45d483;
         const ring = new THREE.Mesh(new THREE.RingGeometry(0.2, 0.3, 24), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false }));
+        if (this.shape === 'sphere' && m.pos) {
+          // küre: halka yüzeye teğet (normal = radyal), ince çizgi dışa doğru
+          const n = dirOf(m.pos), base = [m.pos[0], m.pos[1], m.pos[2]];
+          ring.quaternion.setFromUnitVectors(_Z, _v1.set(n[0], n[1], n[2]));
+          ring.position.set(base[0] + n[0] * 0.04, base[1] + n[1] * 0.04, base[2] + n[2] * 0.04); grp.add(ring);
+          const tick = new THREE.Line(new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(base[0] + n[0] * 0.05, base[1] + n[1] * 0.05, base[2] + n[2] * 0.05),
+            new THREE.Vector3(base[0] + n[0] * 0.95, base[1] + n[1] * 0.95, base[2] + n[2] * 0.95),
+          ]), new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: 0.6 }));
+          grp.add(tick);
+          return;
+        }
         ring.rotation.x = -Math.PI / 2; ring.position.set(m.x, 0.05, m.z); grp.add(ring);
         const tick = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(m.x, 0.05, m.z), new THREE.Vector3(m.x, 0.9, m.z)]), new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: 0.6 }));
         grp.add(tick);
@@ -459,23 +763,29 @@ export class Scene3D {
     T.predLine.visible = showPred; T.predRing.visible = showPred && !!data.pred.ring; T.predDot.visible = showPred && !!data.pred.ring;
     if (showPred) {
       const pr = data.pred;
-      const n = Math.min(pr.samples.length, 90);
+      const cap = this._predCap || 90;
+      const n = Math.min(pr.samples.length, cap);
       const posA = T.predLine.geometry.attributes.position;
-      // eşit aralıklı örnek seç
-      for (let k = 0; k < 90; k++) {
-        const idx = Math.min(pr.samples.length - 1, Math.round(k * (n - 1) / 89));
+      // tüm örnekler üzerinden eşit aralıklı cap nokta (n < 2 ise son örneğe eşitle)
+      const m = Math.max(1, n - 1);
+      for (let k = 0; k < cap; k++) {
+        const idx = Math.min(n - 1, Math.round(k * m / (cap - 1)));
         const s = pr.samples[idx]; posA.array[k * 3] = s.x; posA.array[k * 3 + 1] = s.y; posA.array[k * 3 + 2] = s.z;
-        if (k >= n) { posA.array[k * 3] = s.x; posA.array[k * 3 + 1] = s.y; posA.array[k * 3 + 2] = s.z; }
       }
-      // n < 90 ise kalan noktaları son örneğe eşitle (çizgi bozulmasın)
-      if (n < 90) { const s = pr.samples[n - 1]; for (let k = n; k < 90; k++) { posA.array[k * 3] = s.x; posA.array[k * 3 + 1] = s.y; posA.array[k * 3 + 2] = s.z; } }
-      posA.needsUpdate = true; T.predLine.geometry.setDrawRange(0, n); T.predLine.computeLineDistances();
+      posA.needsUpdate = true; T.predLine.geometry.setDrawRange(0, cap); T.predLine.computeLineDistances();
       const col = pr.color || 0x45d483;
       T.predLine.material.color.setHex(col);
       if (pr.ring) {
-        T.predRing.position.set(pr.ring.x, 0.05, pr.ring.z); T.predDot.position.set(pr.ring.x, 0.052, pr.ring.z);
+        if (this.shape === 'sphere' && pr.ring.pos) {
+          const rp = pr.ring.pos, nrm = pr.ring.normal || dirOf(rp);
+          const q = new THREE.Quaternion().setFromUnitVectors(_Z, _v1.set(nrm[0], nrm[1], nrm[2]).clone());
+          T.predRing.quaternion.copy(q); T.predDot.quaternion.copy(q);
+          T.predRing.position.set(rp[0] + nrm[0] * 0.05, rp[1] + nrm[1] * 0.05, rp[2] + nrm[2] * 0.05);
+          T.predDot.position.set(rp[0] + nrm[0] * 0.07, rp[1] + nrm[1] * 0.07, rp[2] + nrm[2] * 0.07);
+        } else { T.predRing.position.set(pr.ring.x, 0.05, pr.ring.z); T.predDot.position.set(pr.ring.x, 0.052, pr.ring.z); }
         T.predRing.material.color.setHex(col); T.predDot.material.color.setHex(col);
         const sc = Math.max(1, pr.ring.r ? pr.ring.r / 0.5 : 1); T.predRing.scale.setScalar(sc);
+        if (this.shape === 'sphere') T.predDot.scale.setScalar(1 / sc);
       }
     }
     // ısı düzlemi görünürlüğü
@@ -488,6 +798,21 @@ export class Scene3D {
     const aspect = this.camera.aspect || 16 / 9;
     const vfov = this.camera.fov * Math.PI / 180;
     const eff = Math.min(vfov, 2 * Math.atan(Math.tan(vfov / 2) * aspect));
+    if (this.shape === 'sphere') {
+      const Rc = c.Rc;
+      const span = Rc * 3.05; // küre çapı kadrajın ~%65'i
+      const dist = (span / 2) / Math.tan(eff / 2);
+      const dir = new THREE.Vector3(-0.32, 0.36, 0.88).normalize();
+      const target = new THREE.Vector3(0, 0, Rc * 0.18);
+      this.controls.target.copy(target);
+      this.camera.up.set(0, 1, 0);
+      this.camera.position.copy(dir.multiplyScalar(dist)).add(target);
+      this.camera.lookAt(target);
+      if (this.cameraMode === 'orbit') { this.controls.enabled = true; this.controls.update(); }
+      void instant;
+      return;
+    }
+    this.camera.up.set(0, 1, 0);
     const span = Math.max(c.halfLength * 0.98, (c.halfDoubles + 3.5) * 1.16);
     const dist = (span / Math.sin(eff / 2)) * 1.02;
     const dir = new THREE.Vector3(-0.3, 0.46, 0.84).normalize();
@@ -503,18 +828,57 @@ export class Scene3D {
     this.cameraMode = mode;
     this.controls.enabled = mode === 'orbit';
     if (mode === 'orbit') {
+      this.camera.up.set(0, 1, 0);
       if (this._orbitSaved) { this.camera.position.copy(this._orbitSaved.pos); this.controls.target.copy(this._orbitSaved.target); }
+      else this._fitOrbit(true);
       this.controls.update();
     }
   }
   _fitOrtho() {
     const c = this.court; if (!c) return;
     const aspect = (this.container.clientWidth || 16) / (this.container.clientHeight || 9);
+    if (this.shape === 'sphere') {
+      const Rc = c.Rc, needW = Rc * 2.32, needH = Rc * 2.32;
+      let hw = needW / 2, hh = hw / aspect;
+      if (hh < needH / 2) { hh = needH / 2; hw = hh * aspect; }
+      // önden CAD yükselişi: küre çemberi + ekvator filesi kenardan + saha cephesi (ortografik)
+      const oc = this.orthoCam; oc.left = -hw; oc.right = hw; oc.top = hh; oc.bottom = -hh; oc.near = 1; oc.far = Rc * 30; oc.updateProjectionMatrix();
+      oc.position.set(0, Rc * 0.15, Rc * 4); oc.up.set(0, 1, 0); oc.lookAt(0, 0, 0);
+      return;
+    }
     const needW = (c.arenaHalfX + 3) * 2, needH = (c.arenaHalfZ + 5) * 2;
     let hw = needW / 2, hh = hw / aspect;
     if (hh < needH / 2) { hh = needH / 2; hw = hh * aspect; }
     const oc = this.orthoCam; oc.left = -hw; oc.right = hw; oc.top = hh; oc.bottom = -hh; oc.near = 1; oc.far = 400; oc.updateProjectionMatrix();
     oc.position.set(0, 100, 0); oc.up.set(0, 0, -1); oc.lookAt(0, 0, 0);
+  }
+  /** Küre kort kameraları: yayın (önden +Z), top takibi (radyal dışarıdan), sinematik salınım. */
+  _updateCameraSphere(dt, ballPos) {
+    const c = this.court, Rc = c.Rc, cam = this.camera, k = 1 - Math.exp(-dt * 3.0);
+    const mode = this.cameraMode;
+    const b = (ballPos && ballPos.length === 3) ? ballPos : [0, 0, Rc];
+    const bd = dirOf(b);
+    let px, py, pz, tx, ty, tz;
+    if (mode === 'broadcast') {
+      // yan çizgiden (ekvatorun +Z sınırından) tüm küreyi gören yayın kamerası
+      px = b[0] * 0.10; py = Rc * 0.8 + 4; pz = Rc * 3.2 + 8;
+      tx = 0; ty = 0; tz = Rc * 0.52;
+    } else if (mode === 'follow') {
+      // top takibi: topun radyal dışından, biraz yukarıdan; top ve altındaki yüzey görünür
+      const f = c.frameOfDir(bd);
+      const rad = Rc + Rc * 1.3 + 3;
+      const lat = Rc * 0.42;
+      px = bd[0] * rad + f.eBeta[0] * lat; py = bd[1] * rad + f.eBeta[1] * lat; pz = bd[2] * rad + f.eBeta[2] * lat;
+      tx = b[0] - f.eBeta[0] * Rc * 0.2; ty = b[1] - f.eBeta[1] * Rc * 0.2; tz = b[2] - f.eBeta[2] * Rc * 0.2;
+    } else { // 'auto' — küre çevresinde yavaş sinematik salınım
+      const Rad = Rc * 3.0, el = Rc * 0.8 + Math.sin(this.clock * 0.07) * Rc * 0.1;
+      const a = 0.5 * Math.sin(this.clock * 0.11);
+      px = Math.sin(a) * Rad; py = el; pz = Math.cos(a) * Rad; tx = 0; ty = 0; tz = Rc * 0.48;
+    }
+    if (mode !== 'follow') this.camera.up.set(0, 1, 0);
+    cam.position.x += (px - cam.position.x) * k; cam.position.y += (py - cam.position.y) * k; cam.position.z += (pz - cam.position.z) * k;
+    this.controls.target.x += (tx - this.controls.target.x) * k; this.controls.target.y += (ty - this.controls.target.y) * k; this.controls.target.z += (tz - this.controls.target.z) * k;
+    cam.lookAt(this.controls.target);
   }
   /** dt: gerçek saniye; ballPos: [x,y,z] (odak için). */
   updateCamera(dt, ballPos = [0, 1, 0]) {
@@ -522,6 +886,8 @@ export class Scene3D {
     const mode = this.cameraMode; const c = this.court; if (!c) return;
     if (mode === 'orbit') { this.controls.update(); return; }
     if (mode === 'top') { this._fitOrtho(); return; }
+    if (this.shape === 'sphere') { this._updateCameraSphere(dt, ballPos); return; }
+    this.camera.up.set(0, 1, 0);
     const k = 1 - Math.exp(-dt * 3.2);
     const cam = this.camera; const bx = ballPos[0] || 0, bz = ballPos[2] || 0;
     let px, py, pz, tx, ty, tz;

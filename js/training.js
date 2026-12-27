@@ -8,6 +8,7 @@ import { solveShot } from './physics/shots.js';
 import { buildPlanetDesc } from './world.js';
 import { mulberry32, gaussian } from './physics/rand.js';
 import { AI_PROFILES, trainedSkills } from './ai.js';
+import { SphereTrainingSession } from './training_sphere.js';
 
 export const TRAIN_MAX_LEVEL = 10;
 export const TRAIN_XP_PER_LEVEL = 100;
@@ -262,3 +263,9 @@ export class TrainingSession {
     }
   }
 }
+
+/** Kort şekline göre antrenman oturumu: 'flat' → TrainingSession, aksi (küre) → SphereTrainingSession. */
+export function createTraining(settings, training, opts = {}) {
+  return settings?.court?.shape === 'flat' ? new TrainingSession(settings, training, opts) : new SphereTrainingSession(settings, training, opts);
+}
+export { SphereTrainingSession };
