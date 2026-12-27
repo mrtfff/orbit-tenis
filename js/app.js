@@ -1,0 +1,1052 @@
+// OrbitTennis — uygulama denetleyicisi: menü, ayarlar, maç oynatma, tekrar, rapor, antrenman, dil, ses.
+import { Scene3D } from './view/scene3d.js';
+import { AudioFX } from './view/audio.js';
+import { drawHeatCanvas, buildTechnicalSvg, buildTechnicalDxf, downloadText, downloadBlob, svgToPngBlob } from './view/drawing2d.js';
+import { TennisEngine, defaultSettings, DEFAULT_PLANET } from './engine.js';
+import { TrainingSession, normalizeTraining, trainingSummary, TRAIN_MAX_LEVEL, TRAIN_XP_PER_LEVEL } from './training.js';
+import { PRESETS } from './core/presets-data.js';
+import { buildPlanetDesc } from './world.js';
+import { Planet } from './core/planet.js';
+import { courtGeometry, SURFACES } from './physics/court.js';
+import { t, setLang, getLang, applyI18nDom, SHOT_KEY, REASON_KEY, CONIC_KEY, CAMERA_KEY, planetPresetName } from './i18n.js';
+
+const $ = (id) => document.getElementById(id);
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const deep = (o) => JSON.parse(JSON.stringify(o));
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+const SETTINGS_KEY = 'orbittennis.settings.v1', TRAIN_KEY = 'orbittennis.training.v1';
+const NAMES = ['ORBIT-1', 'ORBIT-2'];
+const PRESET_ORDER = ['moon', 'earth', 'mars', 'mercury', 'venus', 'jupiter', 'saturn', 'uranus', 'neptune', 'pluto', 'ceres', 'vesta', 'titan', 'ganymede', 'europa', 'enceladus', 'mimas',
+  'gezengenek_1m_kaya', 'gezengenek_10m_kaya', 'gezengenek_1km_kaya', 'gezengenek_10km_demir', 'gezengenek_100km_buhar_placeholder'];
+const SMALL_KEYS = ['gezengenek_1m_kaya', 'gezengenek_10m_kaya', 'gezengenek_1km_kaya', 'gezengenek_10km_demir', 'gezengenek_100km_buz', 'gezengenek_1000km_kaya'];
+const PLANET_KEYS = PRESET_ORDER.filter((k) => PRESETS[k] && k !== 'gezengenek_100km_buhar_placeholder').concat(SMALL_KEYS.filter((k) => PRESETS[k] && !PRESET_ORDER.includes(k)));
+const REASON_ORDER = ['out', 'net', 'ownSide', 'fault', 'doubleBounce', 'returnedBounce', 'leftArenaOut', 'leftArenaAfter'];
+const REPLAY_SPEED = 0.6, REPLAY_SPAN_SIM = 2.8;
+const CAMERA_ORDER = ['orbit', 'broadcast', 'follow', 'top', 'auto'];
+
+// ---------------------------------------------------------------------------
+// Yardımcı biçimlendirme
+// ---------------------------------------------------------------------------
+function fmtNum(x, sig = 4) {
+  if (x === null || x === undefined || Number.isNaN(x)) return '—';
+  if (!Number.isFinite(x)) return x > 0 ? '∞' : '−∞';
+  const a = Math.abs(x);
+  if (a !== 0 && (a >= 1e5 || a < 1e-3)) return x.toExponential(Math.max(1, sig - 1)).replace('e+', 'e');
+  return String(Number(x.toPrecision(sig)));
+}
+function fmtTimeShort(s) {
+  if (s === null || s === undefined || !Number.isFinite(s)) return '—';
+  const a = Math.abs(s);
+  if (a < 90) return `${fmtNum(s, 4)} s`;
+  if (a < 5400) return `${fmtNum(s / 60, 4)} dk`;
+  if (a < 172800) return `${fmtNum(s / 3600, 4)} sa`;
+  return `${fmtNum(s / 86400, 4)} gün`;
+}
+function fmtDur(s) { const m = Math.floor(s / 60), ss = Math.round(s % 60); return t('durFmt', { m, s: ss }); }
+function fmtAlt(m) { return `${fmtNum(m, 4)} m`; }
+const skinKey = (k) => k;
+
+// ---------------------------------------------------------------------------
+// Kalıcı durum
+// ---------------------------------------------------------------------------
+function loadSettings() {
+  const d = defaultSettings();
+  try {
+    const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
+    if (raw && typeof raw === 'object') {
+      return {
+        ...d, ...raw, planet: raw.planet || d.planet,
+        court: { ...d.court, ...(raw.court || {}) }, ball: { ...d.ball, ...(raw.ball || {}) },
+        ai: { ...d.ai, ...(raw.ai || {}) }, match: { ...d.match, ...(raw.match || {}) },
+        replay: { ...d.replay, ...(raw.replay || {}) }, ui: { ...d.ui, ...(raw.ui || {}) }, training: d.training,
+      };
+    }
+  } catch (e) { /* bozuk kayıt → varsayılan */ }
+  return d;
+}
+function loadTraining() {
+  try { return normalizeTraining(JSON.parse(localStorage.getItem(TRAIN_KEY) || 'null') || {}); } catch (e) { return normalizeTraining({}); }
+}
+function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...state.settings, training: undefined })); } catch (e) { /* yut */ } }
+function saveTraining() { try { localStorage.setItem(TRAIN_KEY, JSON.stringify(state.training)); } catch (e) { /* yut */ } }
+
+const state = {
+  settings: loadSettings(), training: loadTraining(),
+  screen: 'menu', engine: null, lastEngine: null, preview: null, scene: null, audio: new AudioFX(),
+  trainingSession: null, train: { active: null, traj: [], marks: [], swing: [0, 0], msgT: 0 },
+  paused: false, cameraMode: 'orbit', ui: { prediction: true, trails: true, heatmap: false },
+  replay: null, replayShown: 0, report: null, draft: null, lang: 'tr',
+  hudAcc: 0, predKey: '', toastTimer: null, bannerTimer: null, lastTs: 0, trainAcc: 0, truthy: true,
+};
+window.__tennis = state;
+
+function applyUiFromSettings() {
+  const ui = state.settings.ui || {};
+  state.lang = ui.lang === 'en' ? 'en' : 'tr';
+  state.cameraMode = CAMERA_ORDER.includes(ui.camera) ? ui.camera : 'orbit';
+  state.ui = { prediction: ui.prediction !== false, trails: ui.trails !== false, heatmap: !!ui.heatmap };
+  setLang(state.lang);
+}
+function engineSettings() {
+  const s = deep(state.settings);
+  s.training = { p1: { level: state.training.p1.level }, p2: { level: state.training.p2.level } };
+  return s;
+}
+
+// ---------------------------------------------------------------------------
+// Toast & bildirim bayrağı
+// ---------------------------------------------------------------------------
+function showToast(msg, ms = 2200) {
+  let el = $('toast'); if (!el) return;
+  el.textContent = msg; el.hidden = false; el.style.opacity = '1';
+  clearTimeout(state.toastTimer);
+  state.toastTimer = setTimeout(() => { el.style.opacity = '0'; setTimeout(() => { el.hidden = true; }, 300); }, ms);
+}
+function bannerShow(main, sub = '', cls = '', ms = 2200) {
+  const b = $('banner'); if (!b) return;
+  b.className = 'banner ' + cls;
+  $('bannerMain').textContent = main; $('bannerSub').textContent = sub || '';
+  $('bannerSub').style.display = sub ? '' : 'none';
+  b.classList.remove('hidden');
+  clearTimeout(state.bannerTimer);
+  if (ms > 0) state.bannerTimer = setTimeout(() => b.classList.add('hidden'), ms);
+}
+function bannerHide() { $('banner').classList.add('hidden'); clearTimeout(state.bannerTimer); }
+
+// ---------------------------------------------------------------------------
+// Kamera seçicileri, dil, ses
+// ---------------------------------------------------------------------------
+function fillCameraSelects() {
+  for (const id of ['selCamera', 'setCamera']) {
+    const sel = $(id); if (!sel) continue;
+    sel.innerHTML = CAMERA_ORDER.map((k) => `<option value="${k}">${esc(t(CAMERA_KEY[k]))}</option>`).join('');
+    if (id === 'selCamera') sel.value = state.cameraMode;
+    else sel.value = (state.draft && state.draft.ui && state.draft.ui.camera) || state.settings.ui.camera || 'orbit';
+  }
+}
+function refreshLanguage() {
+  setLang(state.lang);
+  applyI18nDom();
+  document.title = 'OrbitTennis — ' + t('tagline');
+  $('rulesBody').innerHTML = t('rulesHtml');
+  fillCameraSelects();
+  $('btnLang').textContent = state.lang === 'tr' ? 'TR | EN' : 'TR | EN';
+  updateTopInfo(); updateMenuSetup();
+  if (state.screen === 'settings' && state.draft) fillSettingsForm(state.draft, { keepDraft: true });
+  if (state.screen === 'training') updateTrainPanel();
+  if (state.screen === 'report' && state.report?.engine) buildReport(state.report.engine);
+  updateSoundButton();
+}
+function updateSoundButton() {
+  const on = !!state.settings.ui.sound;
+  $('btnSoundTop').textContent = on ? '🔊' : '🔇';
+  $('btnSoundTop').title = t(on ? 'soundOn' : 'soundOff');
+  if ($('btnSoundTop')) $('btnSoundTop').classList.toggle('off', !on);
+}
+function toggleSound() { state.settings.ui.sound = !state.settings.ui.sound; state.audio.setEnabled(state.settings.ui.sound); saveSettings(); updateSoundButton(); if (state.audio.ensure()) state.audio.toss(); }
+function toggleLang() { state.lang = state.lang === 'tr' ? 'en' : 'tr'; state.settings.ui.lang = state.lang; saveSettings(); refreshLanguage(); }
+
+// ---------------------------------------------------------------------------
+// Önizleme dünyası + üst bilgi + menü kurulum kartı
+// ---------------------------------------------------------------------------
+function buildPreviewWorld() {
+  try {
+    const s = state.settings;
+    const planet = buildPlanetDesc(s.planet);
+    const court = courtGeometry(s.court.scale, { netHeight: s.court.netHeight });
+    const baseS = SURFACES[s.court.surface] || SURFACES.hard;
+    const surface = { ...baseS, e: s.court.restitution ?? baseS.e, mu: s.court.friction ?? baseS.mu };
+    state.preview = { planet, court, surface };
+    const sc = state.scene; if (!sc) return;
+    sc.setWorld(planet, court, surface);
+    sc.setCameraMode('auto');
+    const home = [court.homePos(0), court.homePos(1)];
+    sc.updateFrame({ ball: null, robots: [{ x: home[0][0], z: home[0][1] }, { x: home[1][0], z: home[1][1] }], traj: [], bounceMarks: [], pred: null, showTrails: false, showPrediction: false });
+    sc.setHeatVisible(false);
+    sc.setTargetsVisible(false);
+  } catch (e) {
+    console.error(e);
+    showBannerError(e);
+  }
+}
+function showBannerError(e) { const b = $('offline-banner'); if (b) { b.textContent = String(e.message || e); b.classList.remove('hidden'); setTimeout(() => b.classList.add('hidden'), 5000); } }
+function summaryBits() {
+  const p = state.preview || {}; const s = state.settings;
+  if (!p.planet) return null;
+  const planet = p.planet, court = p.court;
+  const g = planet.surfaceGravityEffective(0);
+  const atmo = planet.atmosphere.enabled ? t('atmoOnFmt', { rho: fmtNum(planet.atmosphere.rho0, 3) }) : t('atmoOff');
+  const diffKey = { easy: 'aiEasy', normal: 'aiNormal', hard: 'aiHard' }[s.ai.difficulty] || 'aiNormal';
+  return { planet, court, g, atmo, diff: t(diffKey), tr: { p1: state.training.p1.level, p2: state.training.p2.level } };
+}
+function updateTopInfo() {
+  const b = summaryBits(); const el = $('topInfo'); if (!el) return;
+  if (!b) { el.textContent = '—'; return; }
+  el.textContent = `${planetDisplayName(state.settings.planet)} · g_eff=${fmtNum(b.g, 4)} m/s² · ${b.atmo} · ${fmtNum(b.court.halfLength * 2, 4)}×${fmtNum(b.court.halfSingles * 2, 4)} m (×${fmtNum(state.settings.court.scale, 3)}) · AI ${b.diff} · ${t('gamesFmt', { n: state.settings.match.gamesToWin })}`;
+}
+function planetDisplayName(desc) {
+  if (desc && desc.preset) return planetPresetName(desc.preset, PRESETS[desc.preset]?.name || desc.preset);
+  return (desc && desc.name) || t('planetCustomName');
+}
+function updateMenuSetup() {
+  const el = $('menuSetup'); const b = summaryBits(); if (!el || !b) return;
+  const s = state.settings; const surfName = { hard: 'surHard', regolith: 'surRegolith', clay: 'surClay', grass: 'surGrass', energy: 'surEnergy' }[s.court.surface] || 'surHard';
+  const items = [
+    [t('setupPlanet'), `${planetDisplayName(s.planet)} · ${t('setupGravity')}: ${fmtNum(b.g, 4)} m/s²`],
+    [t('setupAtmo'), b.atmo],
+    [t('setupCourt'), t('courtFmt', { scale: fmtNum(s.court.scale, 3), l: fmtNum(b.court.halfLength * 2, 4), w: fmtNum(b.court.halfSingles * 2, 4) }) + ' · ' + t(surfName).split(' (')[0]],
+    [t('setupAI'), `${b.diff} · ${t('setupTraining')}: ORBIT-1 ${t('levelFmt', { n: b.tr.p1 })}, ORBIT-2 ${t('levelFmt', { n: b.tr.p2 })}`],
+    [t('setupMatch'), t('gamesFmt', { n: s.match.gamesToWin }) + ' · ' + (s.replay.auto ? t('autoReplay') : '—')],
+    [t('setupTitle'), t('hudTelemetry') + ' + ' + t('hudOrbit')],
+  ];
+  el.innerHTML = items.map(([k, v]) => `<div class="setup-item"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join('');
+}
+
+// ---------------------------------------------------------------------------
+// Ekran geçişleri
+// ---------------------------------------------------------------------------
+const SCREENS = ['screen-menu', 'screen-settings', 'screen-rules', 'screen-report'];
+function hideScreens() { for (const id of SCREENS) $(id).classList.add('hidden'); $('hud').classList.add('hidden'); $('hud-training').classList.add('hidden'); $('trainPanel').classList.add('hidden'); }
+function gotoMenu() {
+  if (state.replay) state.replay.active = false;
+  state.screen = 'menu'; state.replay = null; hideScreens();
+  $('screen-menu').classList.remove('hidden');
+  $('replayBadge').classList.add('hidden'); bannerHide();
+  buildPreviewWorld(); updateTopInfo(); updateMenuSetup();
+  state.scene.setCameraMode('auto');
+}
+function openSettings() {
+  state.screen = 'settings'; hideScreens(); $('screen-settings').classList.remove('hidden');
+  fillSettingsForm(deep(state.settings));
+  state.scene.setCameraMode('auto');
+}
+function openRules() { state.screen = 'rules'; hideScreens(); $('rulesBody').innerHTML = t('rulesHtml'); $('screen-rules').classList.remove('hidden'); state.scene.setCameraMode('auto'); }
+
+// ---------------------------------------------------------------------------
+// AYARLAR formu
+// ---------------------------------------------------------------------------
+function readParamFromForm(k) {
+  if (k === 'R') return Number($('setR').value) * 1000;
+  if (k === 'M') return Number($('setM').value);
+  if (k === 'g') return Number($('setG').value);
+  if (k === 'rho') return Number($('setRho').value);
+  return NaN;
+}
+function writePlanetFields(planet) {
+  $('setR').value = fmtNum(planet.radius / 1000, 9); $('setM').value = fmtNum(planet.mass, 10);
+  $('setG').value = fmtNum(planet.g, 9); $('setRho').value = fmtNum(planet.density, 9);
+  const mode = { static: 'static', rotating_sphere: 'rotating', rotating_oblate: 'rotating_oblate', oblate_static: 'oblate_static' }[planet.rotationMode] || 'static';
+  $('setRotMode').value = mode;
+  const perH = Number.isFinite(planet.rotationPeriod) ? planet.rotationPeriod / 3600 : '';
+  $('setRotPeriod').value = perH === '' ? '' : fmtNum(perH, 8);
+  $('setRetro').checked = planet.omega < 0;
+  $('setFlattening').value = planet.isOblate ? fmtNum(planet.flattening, 8) : '';
+  $('setJ2').value = planet.isOblate ? fmtNum(planet.j2Value, 8) : '';
+  const atm = planet.atmosphere;
+  $('setAtmo').checked = !!atm.enabled; $('setRho0').value = fmtNum(atm.rho0, 6); $('setH').value = fmtNum(atm.scale_height / 1000, 6); $('setTop').value = fmtNum(atm.top_altitude / 1000, 6);
+  applyPlanetLocks();
+}
+function applyPlanetLocks() {
+  const a = $('setParamA').value, b = $('setParamB').value;
+  const map = { R: 'setR', M: 'setM', g: 'setG', rho: 'setRho' };
+  for (const k of ['R', 'M', 'g', 'rho']) { const el = $(map[k]); const indep = (k === a || k === b); el.readOnly = !indep; el.title = indep ? '' : '—'; }
+  const mode = $('setRotMode').value;
+  const rotating = mode === 'rotating' || mode === 'rotating_oblate';
+  const oblate = mode === 'rotating_oblate' || mode === 'oblate_static';
+  $('setRotPeriod').disabled = !rotating; $('setRetro').disabled = !rotating;
+  $('setFlattening').disabled = !oblate; $('setJ2').disabled = !oblate;
+  const atmo = $('setAtmo').checked;
+  for (const id of ['setRho0', 'setH', 'setTop']) $(id).disabled = !atmo;
+}
+function updateEnvReadout() {
+  const el = $('setEnvReadout'); if (!el) return;
+  try {
+    const planet = buildPlanetDesc(planetFormDescriptor());
+    const g = planet.surfaceGravityEffective(0);
+    const atmo = planet.atmosphere.enabled;
+    const rho = atmo ? planet.atmosphere.rho0 : 0;
+    const vesc = planet.escapeSpeedSurface(0);
+    el.innerHTML = `${esc(t('envReadoutG'))}: <b>${fmtNum(g, 5)} m/s²</b> · ρ = <b>${fmtNum(rho, 4)} kg/m³</b><br>${esc(t('envReadoutVs'))}: <b>${fmtNum(vesc / 1000, 5)} km/s</b> · ${esc(t('envReadoutMagnus'))}: <b>${esc(atmo ? t('envActive') : t('envInactive'))}</b><br>${esc(t('setupPlanet'))}: ${esc(planet.name)} · ${esc(planet.rotationMode)}`;
+  } catch (e) { el.textContent = '⚠ ' + e.message; }
+}
+function planetFormDescriptor() {
+  const mode = $('setRotMode').value;
+  const a = $('setParamA').value, b = $('setParamB').value;
+  const keys = { R: 'R_m', M: 'M_kg', g: 'g_m_s2', rho: 'rho_kg_m3' };
+  const desc = {
+    name: (state.draft && state.draft.presetName) || t('planetCustomName'), rotation_mode: mode,
+    atmosphere: { enabled: $('setAtmo').checked, rho0: Number($('setRho0').value) || 0, scale_height: (Number($('setH').value) || 8.5) * 1000, top_altitude: (Number($('setTop').value) || 100) * 1000, reference: '' },
+  };
+  desc[keys[a]] = readParamFromForm(a); desc[keys[b]] = readParamFromForm(b);
+  desc.retrograde = $('setRetro').checked;
+  if (mode === 'rotating' || mode === 'rotating_oblate') desc.rotation_period_h = Math.abs(Number($('setRotPeriod').value)) || 23.9345;
+  if (mode === 'rotating_oblate' || mode === 'oblate_static') {
+    desc.flattening = Number($('setFlattening').value) || 0.0033528;
+    const j2v = $('setJ2').value.trim(); desc.j2 = j2v === '' ? null : Number(j2v);
+  }
+  return desc;
+}
+function refreshFromDraftPlanet({ keepAtmoFields = false } = {}) {
+  try {
+    const planet = buildPlanetDesc(state.draft.planet);
+    if (keepAtmoFields) { // sadece kilitler & özet; atmosfer alanlarını kullanıcı yazıyor olabilir
+      applyPlanetLocks();
+    } else {
+      writePlanetFields(planet);
+    }
+    updateEnvReadout(); updateCourtReadout();
+  } catch (e) { $('setEnvReadout').textContent = '⚠ ' + e.message; }
+}
+function fillSettingsForm(s, { keepDraft = false } = {}) {
+  const d = deep(s);
+  state.draft = { ...d, isPreset: !!(d.planet && d.planet.preset), presetKey: d.planet?.preset || null, presetName: d.planet?.preset ? (PRESETS[d.planet.preset]?.name || d.planet.preset) : (d.planet?.name || t('planetCustomName')), ui: d.ui || {}, planet: deep(d.planet) };
+  const draft = state.draft;
+  // gezegen preseti seçenekleri
+  const sel = $('setPlanetPreset');
+  if (!sel.dataset.filled) {
+    let html = '<optgroup label="Güneş Sistemi">';
+    for (const k of PLANET_KEYS.slice(0, 17)) html += `<option value="${k}">${esc(PRESETS[k].name)}</option>`;
+    html += '</optgroup><optgroup label="Küçük gezegenler">';
+    for (const k of SMALL_KEYS) html += `<option value="${k}">${esc(PRESETS[k].name)}</option>`;
+    html += '</optgroup><option value="__custom__">—</option>';
+    sel.innerHTML = html; sel.dataset.filled = '1';
+  }
+  sel.value = draft.isPreset ? draft.presetKey : '__custom__';
+  // parametre çifti: mevcut seçim geçerliyse koru
+  if ($('setParamA').value === $('setParamB').value) $('setParamB').value = 'M';
+  // kort
+  $('setScale').value = fmtNum(d.court.scale, 4);
+  $('setNetHeight').value = fmtNum(d.court.netHeight, 4);
+  $('setSurface').value = d.court.surface || 'hard';
+  $('setRestitution').value = d.court.restitution === null || d.court.restitution === undefined ? '' : d.court.restitution;
+  $('setFriction').value = d.court.friction === null || d.court.friction === undefined ? '' : d.court.friction;
+  syncCourtPresetFromScale();
+  // top
+  $('setBallMass').value = d.ball.mass; $('setBallRadius').value = d.ball.radius; $('setBallCd').value = d.ball.drag_coefficient;
+  $('setMagnus').checked = d.magnus !== false;
+  // AI & maç
+  $('setDifficulty').value = d.ai.difficulty || 'normal'; $('setGamesToWin').value = String(d.match.gamesToWin || 4);
+  $('setAutoReplay').checked = d.replay.auto !== false;
+  // görünüm
+  $('setLang').value = (d.ui.lang === 'en') ? 'en' : 'tr';
+  $('setCamera').value = d.ui.camera || 'orbit';
+  $('setPrediction').checked = d.ui.prediction !== false; $('setTrails').checked = d.ui.trails !== false;
+  $('setHeatmap').checked = !!d.ui.heatmap; $('setSound').checked = d.ui.sound !== false;
+  refreshFromDraftPlanet();
+  void keepDraft;
+}
+function syncCourtPresetFromScale() {
+  const sc = Number($('setScale').value);
+  const match = [['moon', 2.0], ['standard', 1.0], ['large', 2.5], ['compact', 0.72]].find(([, v]) => Math.abs(v - sc) < 1e-6);
+  $('setCourtPreset').value = match ? match[0] : 'custom';
+}
+function updateCourtReadout() {
+  const el = $('setCourtReadout'); if (!el) return;
+  try {
+    const scale = clamp(Number($('setScale').value) || 2, 0.5, 5); const nh = clamp(Number($('setNetHeight').value) || 0.914, 0.3, 1.5);
+    const c = courtGeometry(scale, { netHeight: nh });
+    const surf = SURFACES[$('setSurface').value] || SURFACES.hard;
+    const e = $('setRestitution').value.trim() === '' ? surf.e : Number($('setRestitution').value);
+    const mu = $('setFriction').value.trim() === '' ? surf.mu : Number($('setFriction').value);
+    el.innerHTML = `${t('courtDimsFmt', { l: fmtNum(c.halfLength * 2, 5), w: fmtNum(c.halfSingles * 2, 5), s: fmtNum(c.serviceLine, 5), h: fmtNum(c.netCenter, 3) })}<br>e = <b>${fmtNum(e, 3)}</b> · μ = <b>${fmtNum(mu, 3)}</b> · ${esc(t('setupCourt'))}: ${fmtNum(c.arenaHalfX * 2, 4)} × ${fmtNum(c.arenaHalfZ * 2, 4)} m (${esc(t('setupTitle').toLowerCase())})`;
+  } catch (e) { el.textContent = '⚠ ' + e.message; }
+}
+function readSettingsFromForm() {
+  const d = state.draft;
+  const s = deep(state.settings);
+  s.planet = d.isPreset ? deep(d.planet) : planetFormDescriptor();
+  const numOrNull = (id) => { const t0 = $(id).value.trim(); return t0 === '' ? null : Number(t0); };
+  s.court = {
+    scale: clamp(Number($('setScale').value) || 2, 0.5, 5), netHeight: clamp(Number($('setNetHeight').value) || 0.914, 0.3, 1.5),
+    surface: $('setSurface').value, restitution: numOrNull('setRestitution'), friction: numOrNull('setFriction'),
+  };
+  s.ball = { mass: Number($('setBallMass').value) || 0.057, radius: Number($('setBallRadius').value) || 0.0335, drag_coefficient: Number($('setBallCd').value) || 0 };
+  s.magnus = $('setMagnus').checked;
+  s.ai = { difficulty: $('setDifficulty').value };
+  s.match = { gamesToWin: Math.max(1, Math.floor(Number($('setGamesToWin').value) || 4)) };
+  s.replay = { auto: $('setAutoReplay').checked };
+  s.ui = { ...state.settings.ui, lang: $('setLang').value === 'en' ? 'en' : 'tr', camera: $('setCamera').value, prediction: $('setPrediction').checked, trails: $('setTrails').checked, heatmap: $('setHeatmap').checked, sound: $('setSound').checked };
+  return s;
+}
+function applySettingsFromForm() {
+  let s;
+  try { s = readSettingsFromForm(); } catch (e) { showToast('Ayarlar okunamadı: ' + e.message, 3000); return; }
+  try {
+    const test = { ...s, training: { p1: { level: state.training.p1.level }, p2: { level: state.training.p2.level } } };
+    new TennisEngine(test, { seed: 1 });
+  } catch (e) { $('setEnvReadout').textContent = '⚠ ' + e.message; showToast('Geçersiz ayar: ' + e.message, 3200); return; }
+  state.settings = s; saveSettings();
+  if (s.ui.sound !== undefined) state.audio.setEnabled(!!s.ui.sound);
+  const langChanged = (s.ui.lang !== state.lang);
+  applyUiFromSettings();
+  if (langChanged) refreshLanguage();
+  // maç başlamadan önce mevcut görünüm bayrakları
+  $('selCamera').value = state.cameraMode;
+  syncUiButtons();
+  buildPreviewWorld(); updateTopInfo(); updateMenuSetup(); updateSoundButton();
+  gotoMenu(); // menüye dön + önizleme
+  state.scene.setCameraMode('auto');
+  showToast(t('settingsSaved'), 2600);
+}
+function resetSettingsForm() {
+  const d = defaultSettings(); d.ui.lang = state.lang;
+  state.draft = null; fillSettingsForm(d);
+  showToast(t('settingsDefaults'), 2200);
+}
+
+// ---------------------------------------------------------------------------
+// MAÇ / motor bağlantısı
+// ---------------------------------------------------------------------------
+function startMatch() {
+  state.audio.ensure();
+  const es = engineSettings();
+  let eng;
+  try { eng = new TennisEngine(es, { hooks: { onEvent: handleEngineEvent }, names: NAMES }); } catch (e) { showToast('Motor başlatılamadı: ' + e.message, 4000); return; }
+  state.engine = eng;
+  state.replay = null; state.replayShown = 0; state.paused = false; state.screen = 'game';
+  hideScreens();
+  $('hud').classList.remove('hidden'); $('hud-training').classList.add('hidden'); $('trainPanel').classList.add('hidden');
+  $('replayBadge').classList.add('hidden'); bannerHide();
+  // görünüm & ayarlar
+  state.scene.setWorld(eng.planet, eng.court, eng.surface);
+  state.scene.setCameraMode(state.cameraMode);
+  state.scene.cacheTargets(eng.court ? [] : []); state.scene.setTargetsVisible(false);
+  state.scene.setHeatVisible(false); state.scene.setTargets([], -1);
+  state.ui = { prediction: state.settings.ui.prediction !== false, trails: state.settings.ui.trails !== false, heatmap: !!state.settings.ui.heatmap };
+  syncUiButtons();
+  $('selSpeed').value = '1'; state.speed = 1;
+  $('selCamera').value = state.cameraMode;
+  updateHeatTexture(true);
+  updateScoreboard(true); updateHud(true);
+  bannerShow(t('serveBanner', { name: NAMES[eng.match.server] }), t('gamesFmt', { n: eng.match.gamesToWin }) + ' · ' + planetDisplayName(state.settings.planet), 'info', 1800);
+}
+function syncUiButtons() {
+  $('btnPrediction').classList.toggle('active', state.ui.prediction);
+  $('btnTrails').classList.toggle('active', state.ui.trails);
+  $('btnHeat').classList.toggle('active', state.ui.heatmap);
+  const on = !!state.settings.ui.sound;
+  $('btnSoundTop').textContent = on ? '🔊' : '🔇';
+  const tb = $('trainPanel'); void tb;
+}
+function shortReason(reason) { const k = REASON_KEY[reason]; return k ? t(k) : reason; }
+function handleEngineEvent(evt) {
+  const eng = state.engine; if (!eng) return;
+  switch (evt.type) {
+    case 'hit': state.audio.hit(0.5 + 0.5 * Math.min(1, evt.speed / 20)); break;
+    case 'bounce': state.audio.bounce(Math.min(1.2, 0.4 + Math.abs(evt.speedIn || 0) / 9)); break;
+    case 'net': state.audio.net(); break;
+    case 'toss': state.audio.toss(); break;
+    case 'retoss': break;
+    case 'serve_ready': if (!state.replay) bannerShow(t('serveBanner', { name: NAMES[eng.match.server] }), '', 'info', 1500); break;
+    case 'point': {
+      const name = NAMES[evt.winner];
+      const sub = `${shortReason(evt.reason)} · ${t('rallyHitsFmt', { n: evt.hits })}`;
+      const cls = evt.matchWon ? 'match' : (evt.gameWon ? 'game' : (evt.winner === 0 ? 'p1' : 'p2'));
+      if (!state.replay) bannerShow(evt.matchWon ? t('matchBanner', { name }) : t('pointBanner', { name }), sub + (evt.gameWon && !evt.matchWon ? ` · ${t('gameBanner', { name, a: eng.match.games[0], b: eng.match.games[1] })}` : ''), cls, evt.matchWon ? 6000 : 2400);
+      state.audio.point(true);
+      break;
+    }
+    case 'game': state.audio.game(); break;
+    case 'match': {
+      state.audio.match();
+      state.lastEngine = eng;
+      const g = deep(eng);
+      setTimeout(() => { if (state.engine === eng && state.screen === 'game' && !state.replay) showReport(eng); }, 1600);
+      void g;
+      break;
+    }
+    default: break;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Tekrar oynatma
+// ---------------------------------------------------------------------------
+function startReplay(frames, { returnTo = 'game', label = '' } = {}) {
+  if (!frames || frames.length < 4) return false;
+  const nSpan = Math.min(frames.length, Math.ceil(REPLAY_SPAN_SIM * 30));
+  const slice = frames.slice(frames.length - nSpan);
+  state.replay = { active: true, frames: slice, idx: 0, returnTo, label };
+  $('replayBadge').classList.remove('hidden');
+  $('replayBadgeText').textContent = `${t('replayBadge')} · ${(slice.length / 30).toFixed(1)} s`;
+  bannerHide();
+  if (returnTo === 'report') { hideScreens(); $('hud').classList.remove('hidden'); $('hud-training').classList.add('hidden'); $('trainPanel').classList.add('hidden'); state.screen = 'game'; state.scene.cameraMode = state.cameraMode; state.scene.setCameraMode(state.cameraMode); }
+  return true;
+}
+function endReplay({ skipped = false } = {}) {
+  const rp = state.replay; if (!rp) return;
+  state.replay = null;
+  $('replayBadge').classList.add('hidden');
+  if (rp.returnTo === 'report') {
+    state.screen = 'report';
+    hideScreens(); $('screen-report').classList.remove('hidden');
+    state.scene.setCameraMode('auto');
+    return;
+  }
+  // oyuna dön: sayı arası duraklamayı kısalt
+  const eng = state.engine;
+  if (eng && eng.phase === 'point_over') { eng.phaseT = Math.min(eng.phaseT, skipped ? 0.35 : 0.7); }
+  void rp;
+}
+function updateReplay(dtReal) {
+  const rp = state.replay; if (!rp || !rp.active) return;
+  rp.idx += dtReal * 30 * REPLAY_SPEED;
+  if (rp.idx >= rp.frames.length - 1) { rp.idx = rp.frames.length - 1; endReplay(); }
+}
+function replayLastPoint() {
+  const eng = state.engine; if (!eng) return;
+  const p = eng.pointLog[eng.pointLog.length - 1];
+  if (!p || !p.replay || p.replay.frames.length < 6) { showToast(t('noReport'), 1800); return; }
+  if (state.replay) endReplay({ skipped: true });
+  startReplay(p.replay.frames, { returnTo: 'game' });
+}
+function maybeAutoReplay() {
+  const eng = state.engine; if (!eng || state.replay) return;
+  if (eng.phase !== 'point_over') return;
+  if (state.replayShown === eng.pointLog.length) return;
+  state.replayShown = eng.pointLog.length;
+  if (!state.settings.replay.auto) return;
+  const p = eng.pointLog[eng.pointLog.length - 1];
+  if (!p || !p.replay || p.replay.frames.length < 10) return;
+  startReplay(p.replay.frames, { returnTo: 'game' });
+}
+
+// ---------------------------------------------------------------------------
+// Oyun adımı / kare
+// ---------------------------------------------------------------------------
+function stepGame(dtReal) {
+  const eng = state.engine; if (!eng) return;
+  if (state.replay && state.replay.active) return;
+  if (!state.paused) {
+    const dtSim = Math.min(0.3, dtReal * state.speed);
+    eng.update(dtSim);
+    maybeAutoReplay();
+  }
+}
+function buildPredictionForHud(eng) {
+  const pred = eng.pred; if (!pred) return null;
+  const c = eng.court, m = eng.match;
+  const b0 = pred.bounces[0];
+  const netHit = pred.nets.length > 0 && (!b0 || pred.nets[0].t < b0.t);
+  let tEnd, ring = null, color = 0x45d483;
+  if (netHit) { tEnd = pred.nets[0].t; ring = { x: 0, z: pred.nets[0].pos[2] }; color = 0xf87171; }
+  else if (b0) {
+    tEnd = b0.t;
+    const hitter = m.lastHitter;
+    let valid;
+    if (hitter === null) valid = c.sideOf(b0.x) === m.receiver && c.inSingles(b0.x, b0.z);
+    else valid = c.sideOf(b0.x) === 1 - hitter && c.inSingles(b0.x, b0.z);
+    ring = { x: b0.x, z: b0.z }; color = valid ? 0x45d483 : 0xf87171;
+  } else if (pred.leftArena) { tEnd = pred.leftArena.t; ring = { x: pred.leftArena.pos[0], z: pred.leftArena.pos[2] }; color = 0xf87171; }
+  else { tEnd = pred.duration; color = 0x9be8ff; }
+  const samples = [];
+  for (const s of pred.samples) { if (s.t > tEnd + 1e-6) break; samples.push(s); }
+  if (samples.length < 2) return null;
+  return { samples, ring, color, key: `${eng.hitSerial}:${Math.round(eng.time * 20)}` };
+}
+function renderGame(dtReal) {
+  const eng = state.engine; const sc = state.scene; if (!eng || !sc) return;
+  if (state.replay && state.replay.active) {
+    const rp = state.replay; const iF = Math.min(rp.frames.length - 1, Math.floor(rp.idx)); const fr = rp.frames[iF];
+    const traj = [];
+    for (let i = 0; i <= iF; i++) { const f = rp.frames[i]; traj.push({ x: f.ball[0], y: f.ball[1], z: f.ball[2], f: f.f ?? 1, p: f.owner ?? 0, t: f.t }); }
+    const robots = [{ x: fr.p0[0], z: fr.p0[1], swing: fr.swing0 || 0 }, { x: fr.p1[0], z: fr.p1[1], swing: fr.swing1 || 0 }];
+    sc.updateFrame({ ball: fr.ball, robots, traj, bounceMarks: [], pred: null, showTrails: state.ui.trails, showPrediction: false });
+    sc.setHeatVisible(false);
+    sc.updateCamera(dtReal, fr.ball); sc.render();
+    return;
+  }
+  let pred = null;
+  if (state.ui.prediction && eng.ball.active && (eng.phase === 'rally' || eng.phase === 'serve')) pred = buildPredictionForHud(eng);
+  const robots = eng.ais.map((ai) => ({ x: ai.x, z: ai.z, swing: ai.swing, vx: ai.vx, vz: ai.vz }));
+  const marks = eng.bounceMarks.map((b) => ({ x: b.x, z: b.z, valid: b.inCourt }));
+  sc.updateFrame({ ball: eng.ball.state.pos, robots, traj: eng.traj, bounceMarks: marks, pred, showTrails: state.ui.trails, showPrediction: state.ui.prediction });
+  if (state.ui.heatmap) { updateHeatTexture(false); }
+  sc.setHeatVisible(state.ui.heatmap);
+  sc.updateCamera(dtReal, eng.ball.state.pos); sc.render();
+}
+
+// ---------------------------------------------------------------------------
+// HUD
+// ---------------------------------------------------------------------------
+function updateScoreboard(force = false) {
+  const eng = state.engine; if (!eng) return;
+  const m = eng.match; const ps = m.pointStrings();
+  $('sbName1').textContent = m.names[0]; $('sbName2').textContent = m.names[1];
+  $('sbGames1').textContent = String(m.games[0]); $('sbGames2').textContent = String(m.games[1]);
+  $('sbPoints1').textContent = ps[0]; $('sbPoints2').textContent = ps[1];
+  const serving = ['setup', 'serve', 'rally'].includes(eng.phase) || eng.phase === 'point_over' || eng.phase === 'game_over';
+  $('sbServe1').classList.toggle('on', serving && m.server === 0);
+  $('sbServe2').classList.toggle('on', serving && m.server === 1);
+  $('sbFormat').textContent = t('gamesFmt', { n: m.gamesToWin });
+  const rallyTxt = (eng.phase === 'rally' || eng.phase === 'serve') ? `${t('scoreRally')}: ${m.rallyHits}` : (m.lastPoint ? `${t('scorePoints')}: ${t('rallyHitsFmt', { n: m.lastPoint.hits })}` : '—');
+  $('sbRally').textContent = rallyTxt;
+  void force;
+}
+function telItem(label, value, cls = '') { return `<div class="tel-item ${cls}"><div class="tel-label">${esc(label)}</div><div class="tel-val">${value}</div></div>`; }
+function updateHud(force = false) {
+  const eng = state.engine; if (!eng) return;
+  updateScoreboard(force);
+  // telemetri
+  const tel = eng.telemetry();
+  const lh = tel.lastHit;
+  const lhTxt = lh ? t('telHitFmt', { shot: t(SHOT_KEY[lh.shotType] || 'shotFlat'), kmh: fmtNum(lh.kmh, 4) }) : t('telNoHit');
+  $('telGrid').innerHTML =
+    telItem(t('telSpeed'), `${fmtNum(tel.kmh, 4)} <small>km/sa</small>`) +
+    telItem(t('telAlt'), `${fmtNum(tel.altitude, 4)} <small>m</small>`, 'orange') +
+    telItem(t('telVertical'), `${fmtNum(tel.vertical, 3)} <small>m/s</small>`) +
+    telItem(t('telFlight'), `${fmtNum(tel.flightTime, 4)} <small>s</small>`, 'orange') +
+    telItem(t('telSpin'), `${fmtNum(tel.spinRpm, 4)} <small>rpm</small>`, 'purple') +
+    telItem(t('telLast'), esc(lhTxt), 'green wide');
+  // yörünge elemanları (OrbitCAD orbitElements)
+  const els = tel.els;
+  if (els) {
+    const conic = t(CONIC_KEY[els.conic] || 'conicElliptic');
+    const fmtKm = (m) => `${fmtNum(m / 1000, 5)} km`;
+    const aTxt = (els.a === null || !Number.isFinite(els.a)) ? '∞' : fmtKm(Math.abs(els.a)) + (els.a < 0 ? ' (−)' : '');
+    $('orbitList').innerHTML = [
+      [t('orbConic'), `${conic}${els.bound ? '' : ' · ' + (els.escapesEnergy ? 'kaçış' : '')}`],
+      [t('orbA'), aTxt], [t('orbE'), fmtNum(els.e, 6)], [t('orbRp'), els.rp !== null ? fmtKm(els.rp) : '—'],
+      [t('orbRa'), els.ra !== null && els.ra !== undefined ? fmtKm(els.ra) : '—'], [t('orbT'), els.period !== null && els.period !== undefined ? fmtTimeShort(els.period) : '—'],
+    ].map(([k, v]) => `<div class="kv-row"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join('');
+    $('orbitNote').textContent = tel.rpBelowSurface ? t('orbNoteBelow') : t('orbNoteClear');
+  } else {
+    $('orbitList').innerHTML = ''; $('orbitNote').textContent = '';
+  }
+}
+function updateHeatTexture(force = false) {
+  const eng = state.engine; if (!eng || !eng.heat) return;
+  const cv = $('heatCanvas'); if (!cv) return;
+  drawHeatCanvas(cv, eng);
+  if (state.scene) state.scene.setHeatCanvas(cv, { x0: eng.heat.x0, x1: eng.heat.x1, z0: eng.heat.z0, z1: eng.heat.z1 });
+  void force;
+}
+
+// ---------------------------------------------------------------------------
+// RAPOR
+// ---------------------------------------------------------------------------
+function showReport(eng) {
+  if (!eng || !eng.match.matchOver) return;
+  state.lastEngine = eng;
+  state.replay = null; $('replayBadge').classList.add('hidden');
+  state.screen = 'report';
+  if (state.screen === 'game') { /* önce oyun HUD'unu kapat */ }
+  hideScreens(); $('screen-report').classList.remove('hidden');
+  state.scene.setCameraMode('auto');
+  buildReport(eng);
+}
+function statRow(label, a, b, hl = false, clsA = 'p1v', clsB = 'p2v') {
+  return `<tr class="${hl ? 'hl' : ''}"><td>${esc(label)}</td><td class="${clsA}">${a}</td><td class="${clsB}">${b}</td></tr>`;
+}
+function buildReport(eng) {
+  const m = eng.match, st = m.stats;
+  const card = $('reportLeft');
+  const winner = m.winner;
+  const wName = winner === null ? '—' : m.names[winner];
+  const durS = (st.matchStartSim !== null && st.matchEndSim !== null) ? st.matchEndSim - st.matchStartSim : eng.time;
+  const fastest = st.fastestShot.by === null ? '—' : t('fastestFmt', { kmh: fmtNum(st.fastestShot.kmh, 4), name: m.names[st.fastestShot.by], shot: t(SHOT_KEY[st.fastestShot.shotType] || 'shotFlat') });
+  const reasons = m.history.reduce((a, p) => { a[p.reason] = (a[p.reason] || 0) + 1; return a; }, {});
+  const chips = REASON_ORDER.filter((r) => reasons[r]).map((r) => `<span class="reason-chip">${esc(shortReason(r))} · ${reasons[r]}</span>`).join('');
+  const ts = trainingSummary(state.training);
+  const surfName = { hard: 'surHard', regolith: 'surRegolith', clay: 'surClay', grass: 'surGrass', energy: 'surEnergy' }[eng.surface.id] || 'surHard';
+  card.innerHTML = `
+    <div class="report-card report-hero">
+      <div class="kicker">${esc(t('reportWinner'))}</div>
+      <div class="winner-name ${winner === 0 ? 'p1' : 'p2'}">${esc(wName)}</div>
+      <div class="score-line">${m.games[0]} – ${m.games[1]} <span style="color:var(--muted);font-size:11px;">${esc(t('scoreGames'))}</span></div>
+      <div class="score-sub">${esc(t('gamesFmt', { n: m.gamesToWin }))} · ${esc(fmtDur(durS))} · ${esc(planetDisplayName(state.settings.planet))} · g=${fmtNum(eng.g0, 4)} m/s² · ${esc(t(surfName).split(' (')[0])}</div>
+    </div>
+    <div class="report-card">
+      <h3>${esc(t('reportStats'))}</h3>
+      <table class="stat-table"><thead><tr><th></th><th>ORBIT-1</th><th>ORBIT-2</th></tr></thead><tbody>
+        ${statRow(t('statPoints'), st.pointsWon[0], st.pointsWon[1], true)}
+        ${statRow(t('statWinners'), st.winners[0], st.winners[1])}
+        ${statRow(t('statErrors'), st.unforcedErrors[0], st.unforcedErrors[1])}
+        ${statRow(t('statAces'), st.aces[0], st.aces[1])}
+        ${statRow(t('statNetFaults'), st.netFaults[0], st.netFaults[1])}
+        ${statRow(t('statServeFaults'), st.serveFaults[0], st.serveFaults[1])}
+      </tbody></table>
+      <div class="kv-list" style="margin-top:8px;">
+        <div class="kv-row"><span class="k">${esc(t('statMaxRally'))}</span><span class="v">${st.longestRally ? esc(t('rallyHitsFmt', { n: st.longestRally.hits })) : '—'}</span></div>
+        <div class="kv-row"><span class="k">${esc(t('statFastest'))}</span><span class="v">${esc(fastest)}</span></div>
+        <div class="kv-row"><span class="k">${esc(t('statShots'))}</span><span class="v">${st.totalHits}</span></div>
+        <div class="kv-row"><span class="k">${esc(t('reportDuration'))}</span><span class="v">${esc(fmtDur(durS))}</span></div>
+      </div>
+      <div class="reason-chips">${chips || `<span class="reason-chip">${esc(t('heatEmpty'))}</span>`}</div>
+    </div>
+    <div class="report-card">
+      <h3>${esc(t('reportTrainingTitle'))}</h3>
+      <div class="kv-list">
+        <div class="kv-row"><span class="k">ORBIT-1</span><span class="v">${esc(t('levelFmt', { n: ts.p1.level }))} · ${esc(t('trainAcc'))} %${fmtNum(ts.p1.acc, 3)}</span></div>
+        <div class="kv-row"><span class="k">ORBIT-2</span><span class="v">${esc(t('levelFmt', { n: ts.p2.level }))} · ${esc(t('trainAcc'))} %${fmtNum(ts.p2.acc, 3)}</span></div>
+      </div>
+    </div>
+    <div class="report-card">
+      <div class="report-actions">
+        <button class="btn btn-primary" id="btnReportAgain" type="button">${esc(t('btnPlayAgain'))}</button>
+        <button class="btn" id="btnReportReplay" type="button">${esc(t('btnReplayLast'))}</button>
+        <button class="btn btn-ghost" id="btnReportMenu" type="button">${esc(t('btnMenu'))}</button>
+      </div>
+    </div>`;
+  // ısı haritası
+  drawHeatCanvas($('heatCanvas'), eng);
+  // teknik çizim
+  const svg = buildTechnicalSvg(eng), dxf = buildTechnicalDxf(eng);
+  state.report = { engine: eng, svg, dxf };
+  const layers = [['grid', 'layerGrid'], ['paths', 'layerPaths'], ['markers', 'layerMarkers'], ['dims', 'layerDims'], ['title', 'layerTitle']];
+  $('drawLayers').innerHTML = layers.map(([k, key]) => `<label><input type="checkbox" data-drawlayer="${k}" checked> ${esc(t(key))}</label>`).join('');
+  for (const cb of $('drawLayers').querySelectorAll('input')) cb.addEventListener('change', applyDrawLayers);
+  $('drawHost').innerHTML = svg;
+  applyDrawLayers();
+  // eylemler
+  $('btnReportAgain').addEventListener('click', () => { startMatch(); });
+  $('btnReportMenu').addEventListener('click', () => { gotoMenu(); });
+  $('btnReportReplay').addEventListener('click', () => {
+    const p = eng.pointLog[eng.pointLog.length - 1];
+    if (!p || !p.replay || p.replay.frames.length < 6) { showToast(t('noReport'), 1800); return; }
+    if (!startReplay(p.replay.frames, { returnTo: 'report' })) showToast(t('noReport'), 1800);
+  });
+}
+function applyDrawLayers() {
+  const host = $('drawHost'); if (!host) return;
+  const on = {}; for (const cb of $('drawLayers').querySelectorAll('input')) on[cb.dataset.drawlayer] = cb.checked;
+  host.className = 'draw-wrap ' + Object.entries(on).filter(([, v]) => !v).map(([k]) => 'hide-' + k).join(' ');
+}
+function reportDownload(kind) {
+  const rp = state.report; if (!rp) return;
+  const base = 'orbittennis_teknik';
+  if (kind === 'svg') downloadText(rp.svg, base + '.svg', 'image/svg+xml;charset=utf-8');
+  else if (kind === 'dxf') downloadText(rp.dxf, base + '.dxf', 'application/dxf;charset=utf-8');
+  else if (kind === 'png') svgToPngBlob(rp.svg, 1600, 1052).then((b) => downloadBlob(b, base + '.png')).catch((e) => showToast('PNG: ' + e.message, 2400));
+}
+
+// ---------------------------------------------------------------------------
+// ANTRENMAN
+// ---------------------------------------------------------------------------
+function openTraining() {
+  state.audio.ensure();
+  state.screen = 'training';
+  hideScreens(); $('hud-training').classList.remove('hidden'); $('trainPanel').classList.remove('hidden');
+  const es = engineSettings();
+  state.trainingSession = new TrainingSession(es, state.training, { hooks: { onEvent: handleTrainEvent }, names: NAMES });
+  const ses = state.trainingSession;
+  state.train = { active: null, traj: [], marks: [], swing: [0, 0], photoT: 0 };
+  state.scene.setWorld(ses.planet, ses.court, ses.surface);
+  state.scene.setCameraMode(state.cameraMode === 'top' ? 'top' : (state.cameraMode === 'orbit' ? 'orbit' : state.cameraMode));
+  state.scene.cacheTargets(ses.targets); state.scene.setTargets(ses.targets, -1); state.scene.setTargetsVisible(true, -1);
+  state.scene.setHeatVisible(false);
+  state.scene.setCameraMode(state.cameraMode === 'orbit' ? 'orbit' : state.cameraMode);
+  if (state.cameraMode === 'orbit') {
+    state.scene._fitOrbit(true);
+    // antrenman paneli sağda olduğundan sahneyi hafifçe sola kaydır (sağ yarı hedefleri panel altında kalmasın)
+    const shift = Math.min(5.5, state.scene.court.halfLength * 0.22);
+    state.scene.controls.target.x = shift; state.scene.camera.position.x += shift;
+    state.scene.controls.update();
+  }
+  $('btnStartLive').disabled = false; $('btnFastTrain').disabled = false;
+  $('trainLive').classList.add('hidden');
+  $('trainShotNo').textContent = '';
+  updateTrainPanel(); updateTrainMsg('', '', 0);
+  bannerHide();
+}
+function trainLevelOf(key) { return state.training[key]?.level || 0; }
+function updateTrainPanel() {
+  const el = $('trainRobots'); if (!el) return;
+  const ts = trainingSummary(state.training);
+  const card = (key, name, cls) => {
+    const s = ts[key]; const pct = s.level >= TRAIN_MAX_LEVEL ? 100 : Math.round((s.xp % TRAIN_XP_PER_LEVEL) / TRAIN_XP_PER_LEVEL * 100);
+    return `<div class="robot-card ${cls}">
+      <div class="robot-head"><span class="robot-name">${name}</span><span class="robot-level">${esc(t('trainLevel'))} ${s.level}${s.level >= TRAIN_MAX_LEVEL ? ' ★' : ''} · ${s.xp} XP</span></div>
+      <div class="xp-bar"><div style="width:${pct}%"></div></div>
+      <div class="robot-stats"><span>${esc(t('trainAcc'))}: <b>%${fmtNum(s.acc, 3)}</b></span><span>${esc(t('statShots'))}: <b>${s.shots}</b></span><span>${esc(t('trainStreak'))}: <b>${s.bestStreak}</b></span></div>
+    </div>`;
+  };
+  el.innerHTML = card('p1', 'ORBIT-1', 'p1') + card('p2', 'ORBIT-2', 'p2');
+  $('trainReadout').textContent = `${t('trainXp')}: ${ts.p1.xp} / ${ts.p2.xp} · ${t('trainLevel')}: ${ts.p1.level} / ${ts.p2.level}${state.lang === 'tr' ? ' · ' + t('trainLevelsInfo') : ''}`;
+  updateTopInfo();
+}
+function updateTrainMsg(main, sub, ms = 1800, cls = '') {
+  const el = $('trainMsg'); if (!el) return;
+  if (!main) { el.classList.add('hidden'); return; }
+  el.className = 'train-msg ' + cls; el.innerHTML = `${esc(main)}${sub ? `<small>${esc(sub)}</small>` : ''}`; el.classList.remove('hidden');
+  clearTimeout(state.trainMsgTimer);
+  if (ms > 0) state.trainMsgTimer = setTimeout(() => el.classList.add('hidden'), ms);
+}
+function handleTrainEvent(evt) {
+  const ses = state.trainingSession; if (!ses) return;
+  if (evt.type === 'train_start') {
+    state.train.active = null; state.train.traj = []; state.train.marks = [];
+    $('btnStartLive').disabled = true; $('btnFastTrain').disabled = true; $('btnTrainStop').disabled = false;
+    $('trainLive').classList.remove('hidden');
+  } else if (evt.type === 'train_launch') {
+    const plan = evt.plan;
+    state.train.active = plan; state.train.traj = []; state.train.swing[plan.shooter] = 0.34;
+    state.scene.setTargets(ses.targets, plan.targetIdx); state.scene.setTargetsVisible(true, plan.targetIdx);
+    state.scene.cacheTargets(ses.targets);
+    $('trainShotNo').textContent = t('trainShotNo', { i: (plan.index + 1), n: ses.totalShots });
+    state.audio.toss();
+  } else if (evt.type === 'train_shot') {
+    const r = evt.result;
+    state.train.marks = [{ x: r.landing[0], z: r.landing[1], valid: r.hit }, { ...(state.train.marks[0] || { x: 0, z: 0, valid: true }) }].slice(0, 1); // sadece son sekme işareti
+    state.train.marks = [{ x: r.landing[0], z: r.landing[1], valid: r.hit }];
+    if (r.hit) state.audio.trainHit(); else state.audio.trainMiss();
+    if (r.levelUp) setTimeout(() => state.audio.levelUp(), 180);
+    const sub = `${r.hit ? t('trainHitFmt', { d: fmtNum(r.dist, 3) }) : t('trainHitFmt', { d: fmtNum(r.dist, 3) })} · +${r.xpGain} XP${r.levelUp ? ' · ' + t('trainLevelUp') + ' → ' + t('levelFmt', { n: r.level }) : ''}`;
+    updateTrainMsg(r.hit ? t('trainHit') : t('trainMiss'), sub, r.levelUp ? 2600 : 1700, r.hit ? (r.levelUp ? 'levelup' : 'hit') : 'miss');
+    saveTraining(); updateTrainPanel();
+    const pr = (r.index + 1) / Math.max(1, ses.totalShots) * 100;
+    $('trainProgressBar').style.width = `${Math.min(100, pr)}%`;
+    $('trainProgressText').textContent = t('trainShotNo', { i: (r.index + 1), n: ses.totalShots });
+  } else if (evt.type === 'train_done') {
+    const sm = evt.summary;
+    state.train.active = null;
+    $('btnStartLive').disabled = false; $('btnFastTrain').disabled = false; $('btnTrainStop').disabled = true;
+    $('trainLive').classList.add('hidden');
+    updateTrainMsg(t('trainSessionDone'), t('trainSummaryFmt', { hits: sm.hits, shots: sm.shots, xp: sm.xp }), 4500, 'levelup');
+    state.audio.game();
+    saveTraining(); updateTrainPanel();
+  }
+}
+function stopTrainingLive() {
+  const ses = state.trainingSession; if (!ses) return;
+  ses.live = false; ses.phase = 'idle'; ses.ball.active = false;
+  state.train.active = null;
+  $('trainLive').classList.add('hidden');
+  $('btnStartLive').disabled = false; $('btnFastTrain').disabled = false; $('btnTrainStop').disabled = true;
+  updateTrainMsg('', '', 0);
+}
+function startTrainingLive() {
+  const ses = state.trainingSession; if (!ses) return;
+  state.audio.ensure();
+  ses.reset(12);
+  state.train = { active: null, traj: [], marks: [], swing: [0, 0] };
+  $('trainProgressBar').style.width = '0%'; $('trainProgressText').textContent = t('trainShotNo', { i: 0, n: ses.totalShots });
+  $('trainLive').classList.remove('hidden');
+  $('btnStartLive').disabled = true; $('btnFastTrain').disabled = true; $('btnTrainStop').disabled = false;
+  updateTrainMsg('', '', 0);
+}
+function runFastTraining() {
+  const ses = state.trainingSession; if (!ses) return;
+  if (ses.live) stopTrainingLive();
+  const before = { p1: state.training.p1.level, p2: state.training.p2.level };
+  const sum = ses.fastTrain(24);
+  saveTraining(); updateTrainPanel();
+  const ups = (sum.levelUps.p1 || 0) + (sum.levelUps.p2 || 0);
+  updateTrainMsg(t('trainSessionDone'), t('trainSummaryFmt', { hits: sum.hits, shots: sum.shots, xp: state.training.p1.xp + state.training.p2.xp }) + (ups ? ` · ${t('trainLevelUp')}!` : ''), 3600, ups ? 'levelup' : 'hit');
+  if (ups) state.audio.levelUp(); else state.audio.trainHit();
+  state.train.active = null; state.train.traj = []; state.train.marks = [];
+  void before;
+}
+function leaveTraining() {
+  const ses = state.trainingSession;
+  if (ses) { ses.live = false; ses.ball.active = false; }
+  state.trainingSession = null; state.train.active = null; state.train.traj = []; state.train.marks = [];
+  saveTraining();
+  gotoMenu();
+}
+function updateTraining(dtReal, ts) {
+  const ses = state.trainingSession, sc = state.scene; if (!ses || !sc) return;
+  if (ses.live && !state.paused) ses.update(Math.min(0.08, dtReal));
+  for (let i = 0; i < 2; i++) if (state.train.swing[i] > 0) state.train.swing[i] = Math.max(0, state.train.swing[i] - dtReal);
+  const plan = state.train.active;
+  const c = ses.court;
+  // robotlar
+  const p1 = c.homePos(0), p2 = c.homePos(1);
+  let r1 = { x: p1[0], z: p1[1], swing: state.train.swing[0], vx: 0, vz: 0 };
+  let r2 = { x: p2[0], z: p2[1], swing: state.train.swing[1], vx: 0, vz: 0 };
+  if (plan) {
+    const from = { x: plan.from[0], z: plan.from[2] };
+    if (plan.shooter === 0) r1 = { x: from.x, z: from.z, swing: state.train.swing[0], vx: 0, vz: 0 }; else r2 = { x: from.x, z: from.z, swing: state.train.swing[1], vx: 0, vz: 0 };
+  }
+  // top & iz
+  let ball = null;
+  if (ses.live && ses.ball.active) {
+    ball = [ses.ball.state.pos[0], ses.ball.state.pos[1], ses.ball.state.pos[2]];
+    state.train.traj.push({ x: ball[0], y: ball[1], z: ball[2], f: (plan ? plan.index + 1 : 1), p: plan ? plan.shooter : 0 });
+    if (state.train.traj.length > 400) state.train.traj.shift();
+  }
+  sc.updateFrame({ ball, robots: [r1, r2], traj: state.train.traj, bounceMarks: state.train.marks, pred: null, showTrails: true, showPrediction: false });
+  sc.setHeatVisible(false);
+  if (sc.clock !== undefined) { /* scene kendi saatini updateCamera'de ilerletir */ }
+  sc.updateCamera(dtReal, ball || [0, 1, 0]);
+  sc.render();
+  void ts;
+}
+
+// ---------------------------------------------------------------------------
+// Klavye & düğmeler
+// ---------------------------------------------------------------------------
+function togglePause() {
+  if (state.screen !== 'game' || state.replay) return;
+  state.paused = !state.paused;
+  $('btnPause').textContent = state.paused ? '▶' : '❚❚';
+  if (state.paused) bannerShow(t('pausedBadge'), '', 'info', 0); else if (state.engine && state.engine.phase !== 'point_over' && state.engine.phase !== 'game_over') bannerHide();
+}
+function setCamera(mode) {
+  state.cameraMode = mode; state.scene.setCameraMode(mode); $('selCamera').value = mode;
+  if (mode === 'orbit') state.scene._fitOrbit(true);
+}
+function toggleUiFlag(flag) {
+  state.ui[flag] = !state.ui[flag];
+  syncUiButtons();
+  if (flag === 'heatmap' && state.ui.heatmap) updateHeatTexture(true);
+  if (flag === 'prediction' && !state.ui.prediction) { /* scene bir sonraki karede gizler */ }
+}
+function wireEvents() {
+  // menü
+  $('btnStartMatch').addEventListener('click', () => { state.audio.ensure(); startMatch(); });
+  $('btnOpenSettings').addEventListener('click', openSettings);
+  $('btnOpenRules').addEventListener('click', openRules);
+  $('btnOpenTraining').addEventListener('click', openTraining);
+  $('btnOpenReport').addEventListener('click', () => { if (state.lastEngine && state.lastEngine.match.matchOver) showReport(state.lastEngine); else showToast(t('noReport'), 2400); });
+  // ayarlar
+  $('btnSettingsClose').addEventListener('click', () => gotoMenu());
+  $('btnApplySettings').addEventListener('click', applySettingsFromForm);
+  $('btnResetSettings').addEventListener('click', resetSettingsForm);
+  $('btnRulesClose').addEventListener('click', () => gotoMenu());
+  // üst bar
+  $('btnLang').addEventListener('click', toggleLang);
+  $('btnSoundTop').addEventListener('click', toggleSound);
+  // ayar formu — gezegen
+  const onPlanetEdit = (kind, id) => () => {
+    const draft = state.draft; if (!draft) return;
+    try {
+      if (kind === 'param') {
+        let a = $('setParamA').value, b = $('setParamB').value;
+        if (a === b) { if (id === 'setParamA') b = ({ R: 'M', M: 'R', g: 'rho', rho: 'g' })[a]; else a = ({ R: 'M', M: 'R', g: 'rho', rho: 'g' })[b]; $('setParamA').value = a; $('setParamB').value = b; }
+        const pr = Planet.fromParameters({ [a]: readParamFromForm(a), [b]: readParamFromForm(b) });
+        // yalnızca R/M/g/ρ alanlarını senkronla (dönme modeli, basıklık, atmosfer forma dokunulmadan korunur)
+        $('setR').value = fmtNum(pr.radius / 1000, 9); $('setM').value = fmtNum(pr.mass, 10);
+        $('setG').value = fmtNum(pr.g, 9); $('setRho').value = fmtNum(pr.density, 9);
+        draft.planet = planetFormDescriptor(); draft.isPreset = false; draft.presetKey = null;
+        applyPlanetLocks();
+      } else if (kind === 'atmo') {
+        if (draft.isPreset) {
+          draft.planet = { ...draft.planet, atmosphere: { enabled: $('setAtmo').checked, rho0: Number($('setRho0').value) || 0, scale_height: (Number($('setH').value) || 8.5) * 1000, top_altitude: (Number($('setTop').value) || 100) * 1000, reference: '' } };
+          refreshFromDraftPlanet({ keepAtmoFields: true }); updateEnvReadout(); updateCourtReadout();
+        } else {
+          draft.planet = planetFormDescriptor(); refreshFromDraftPlanet({ keepAtmoFields: true }); updateEnvReadout(); updateCourtReadout();
+        }
+      } else {
+        draft.planet = planetFormDescriptor(); draft.isPreset = false; draft.presetKey = null;
+        const pr = buildPlanetDesc(draft.planet); writePlanetFields(pr);
+      }
+      $('setPlanetPreset').value = draft.isPreset ? draft.presetKey : '__custom__';
+      updateEnvReadout();
+    } catch (e) { $('setEnvReadout').textContent = '⚠ ' + e.message; }
+  };
+  for (const id of ['setR', 'setM', 'setG', 'setRho', 'setParamA', 'setParamB']) $(id).addEventListener('change', onPlanetEdit('param', id));
+  for (const id of ['setRotMode', 'setRotPeriod', 'setRetro', 'setFlattening', 'setJ2']) $(id).addEventListener('change', onPlanetEdit('other', id));
+  for (const id of ['setAtmo', 'setRho0', 'setH', 'setTop']) $(id).addEventListener('change', onPlanetEdit('atmo', id));
+  $('setPlanetPreset').addEventListener('change', () => {
+    const draft = state.draft; if (!draft) return;
+    const key = $('setPlanetPreset').value;
+    if (key === '__custom__') {
+      draft.planet = planetFormDescriptor(); draft.isPreset = false; draft.presetKey = null;
+      refreshFromDraftPlanet(); updateEnvReadout();
+    } else {
+      const desc = { preset: key };
+      if (key === 'moon') desc.atmosphere = deep(DEFAULT_PLANET.atmosphere);
+      draft.planet = desc; draft.isPreset = true; draft.presetKey = key; draft.presetName = PRESETS[key]?.name || key;
+      refreshFromDraftPlanet(); updateEnvReadout();
+    }
+  });
+  // kort
+  $('setCourtPreset').addEventListener('change', () => {
+    const scales = { moon: 2.0, standard: 1.0, large: 2.5, compact: 0.72 };
+    const v = $('setCourtPreset').value; if (scales[v] !== undefined) $('setScale').value = String(scales[v]);
+    updateCourtReadout();
+  });
+  $('setScale').addEventListener('input', () => { syncCourtPresetFromScale(); updateCourtReadout(); });
+  for (const id of ['setNetHeight', 'setSurface', 'setRestitution', 'setFriction']) $(id).addEventListener('input', updateCourtReadout);
+  $('setSurface').addEventListener('change', updateCourtReadout);
+  // oyun HUD
+  $('btnPause').addEventListener('click', togglePause);
+  $('selSpeed').addEventListener('change', () => { state.speed = Number($('selSpeed').value) || 1; });
+  $('selCamera').addEventListener('change', () => setCamera($('selCamera').value));
+  $('btnPrediction').addEventListener('click', () => toggleUiFlag('prediction'));
+  $('btnTrails').addEventListener('click', () => toggleUiFlag('trails'));
+  $('btnHeat').addEventListener('click', () => toggleUiFlag('heatmap'));
+  $('btnReplay').addEventListener('click', replayLastPoint);
+  $('btnSkipReplay').addEventListener('click', () => endReplay({ skipped: true }));
+  $('btnGameMenu').addEventListener('click', () => {
+    // maçı kaydet (rapor için son motor) ve menüye dön
+    if (state.engine && state.engine.match.history.length > 0) state.lastEngine = state.engine;
+    state.engine = null; state.replay = null; $('replayBadge').classList.add('hidden'); bannerHide();
+    gotoMenu();
+  });
+  // rapor indir
+  $('btnDlSvg').addEventListener('click', () => reportDownload('svg'));
+  $('btnDlPng').addEventListener('click', () => reportDownload('png'));
+  $('btnDlDxf').addEventListener('click', () => reportDownload('dxf'));
+  $('btnReportClose').addEventListener('click', () => gotoMenu());
+  // antrenman
+  $('btnStartLive').addEventListener('click', startTrainingLive);
+  $('btnFastTrain').addEventListener('click', runFastTraining);
+  $('btnTrainStop').addEventListener('click', stopTrainingLive);
+  $('btnTrainBack').addEventListener('click', leaveTraining);
+  // klavye
+  window.addEventListener('keydown', (e) => {
+    const tag = (e.target && e.target.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
+    if (state.screen === 'game') {
+      if (e.key === ' ') { e.preventDefault(); if (state.replay) return; togglePause(); }
+      else if (e.key === 'Escape' && state.replay) { endReplay({ skipped: true }); }
+      else if ((e.key === 'c' || e.key === 'C') && !state.replay) { const i = CAMERA_ORDER.indexOf(state.cameraMode); setCamera(CAMERA_ORDER[(i + 1) % CAMERA_ORDER.length]); }
+      else if ((e.key === 'r' || e.key === 'R') && !state.replay) replayLastPoint();
+      else if ((e.key === 'h' || e.key === 'H')) toggleUiFlag('heatmap');
+      else if ((e.key === 'p' || e.key === 'P')) toggleUiFlag('prediction');
+    } else if (e.key === 'Escape') {
+      if (state.screen === 'settings' || state.screen === 'rules' || state.screen === 'report') gotoMenu();
+    }
+  });
+  window.addEventListener('resize', () => { if (state.scene) state.scene.resize(); });
+  // ilk kullanıcı etkileşiminde ses bağlamını aç
+  const unlock = () => { state.audio.ensure(); window.removeEventListener('pointerdown', unlock); };
+  window.addEventListener('pointerdown', unlock);
+}
+
+// ---------------------------------------------------------------------------
+// Ana döngü & başlatma
+// ---------------------------------------------------------------------------
+function frame(ts) {
+  const now = ts || performance.now();
+  const dtReal = state.lastTs ? clamp((now - state.lastTs) / 1000, 0.001, 0.08) : 0.016;
+  state.lastTs = now;
+  try {
+    if (state.screen === 'game') {
+      if (state.replay && state.replay.active) updateReplay(dtReal);
+      stepGame(dtReal);
+      renderGame(dtReal);
+      state.hudAcc += dtReal;
+      if (state.hudAcc >= 0.1) { state.hudAcc = 0; updateHud(); }
+    } else if (state.screen === 'training') {
+      updateTraining(dtReal, now);
+    } else if (state.scene) {
+      // menü / ayarlar / kurallar / rapor arka planı
+      state.scene.updateFrame({ ball: null, robots: state.scene.T.robots?.map((r) => ({ x: r.root.position.x, z: r.root.position.z, swing: 0 })) || [], traj: [], bounceMarks: [], pred: null, showTrails: false, showPrediction: false });
+      state.scene.updateCamera(dtReal, [0, 1, 0]);
+      state.scene.render();
+    }
+  } catch (e) {
+    if (!state._errShown) { console.error(e); state._errShown = true; showBannerError(e); }
+  }
+  requestAnimationFrame(frame);
+}
+function init() {
+  applyUiFromSettings();
+  state.audio.setEnabled(!!state.settings.ui.sound);
+  state.scene = new Scene3D($('stage-bg'));
+  wireEvents();
+  fillCameraSelects();
+  refreshLanguage();
+  // ilk açılışta önizleme dünyası
+  try { state.preview = null; buildPreviewWorld(); } catch (e) { showBannerError(e); }
+  updateTopInfo(); updateMenuSetup();
+  $('selSpeed').value = '1'; state.speed = 1;
+  if (!(state.settings.ui.sound)) { /* ses kapalı */ }
+  requestAnimationFrame(frame);
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+else init();

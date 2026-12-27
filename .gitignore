@@ -1,0 +1,15 @@
+# Python / Node
+__pycache__/
+*.py[cod]
+.pytest_cache/
+node_modules/
+
+# Test çıktıları (TMP altında tutulur)
+tests/__pycache__/
+
+# İşletim sistemi / editör
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/

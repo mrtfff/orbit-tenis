@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OrbitTennis — Geleceğin Tenisi</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="css/style.css">
+  <script type="importmap">
+    {"imports": {"three": "./vendor/three/three.module.js", "three/addons/": "./vendor/three/addons/"}}
+  </script>
+</head>
+<body>
+<div id="stage-bg" aria-hidden="true"></div>
+<div id="offline-banner" class="offline hidden"></div>
+
+<div id="ui">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32" width="26" height="26"><circle cx="16" cy="16" r="6.5" fill="none" stroke="#4fd1ff" stroke-width="1.8"/><path d="M10.4 11.6c3 2.4 3 6.4 0 8.8M21.6 11.6c-3 2.4-3 6.4 0 8.8" fill="none" stroke="#4fd1ff" stroke-width="1.5"/><circle cx="25.5" cy="8" r="2.3" fill="#ff8a4c"/></svg>
+      </div>
+      <div><div class="brand-title">OrbitTennis</div><div class="brand-sub" data-i18n="tagline"></div></div>
+    </div>
+    <div class="top-info" id="topInfo">—</div>
+    <div class="top-actions">
+      <button class="btn btn-ghost btn-mini" id="btnLang" type="button" title="Türkçe / English">TR | EN</button>
+      <button class="btn btn-ghost btn-mini" id="btnSoundTop" type="button" title="Ses">🔊</button>
+    </div>
+  </header>
+
+  <!-- ============ MENÜ ============ -->
+  <section class="screen" id="screen-menu">
+    <div class="panel menu-panel">
+      <div class="kicker" data-i18n="tagline"></div>
+      <h1 class="title">OrbitTennis</h1>
+      <p class="lead" data-i18n="menuLead"></p>
+      <p class="hint" data-i18n="menuHint"></p>
+      <div class="setup-card" id="menuSetup"></div>
+      <div class="menu-actions">
+        <button class="btn btn-primary btn-big" id="btnStartMatch" type="button" data-i18n="btnStart"></button>
+        <button class="btn" id="btnOpenTraining" type="button" data-i18n="btnTraining"></button>
+        <button class="btn" id="btnOpenSettings" type="button" data-i18n="btnSettings"></button>
+        <button class="btn" id="btnOpenRules" type="button" data-i18n="btnRules"></button>
+        <button class="btn" id="btnOpenReport" type="button" data-i18n="btnReport"></button>
+      </div>
+      <p class="credit" data-i18n="footerCredit"></p>
+    </div>
+  </section>
+
+  <!-- ============ AYARLAR ============ -->
+  <section class="screen hidden" id="screen-settings">
+    <div class="panel settings-panel">
+      <div class="panel-head"><h2 data-i18n="setTitle"></h2><button class="btn btn-ghost btn-mini" id="btnSettingsClose" type="button" data-i18n="btnClose"></button></div>
+      <div class="settings-body">
+        <div class="set-col">
+          <section class="set-sec">
+            <h3 data-i18n="secPlanet"></h3>
+            <div class="field"><label for="setPlanetPreset" data-i18n="planetPreset"></label><select id="setPlanetPreset"></select></div>
+            <div class="grid2">
+              <div class="field"><label for="setRotMode" data-i18n="rotMode"></label>
+                <select id="setRotMode">
+                  <option value="static" data-i18n="rotStatic"></option>
+                  <option value="rotating" data-i18n="rotRotating"></option>
+                  <option value="rotating_oblate" data-i18n="rotRotatingOblate"></option>
+                  <option value="oblate_static" data-i18n="rotOblateStatic"></option>
+                </select></div>
+              <div class="field"><label for="setRotPeriod" data-i18n="fRotPeriod"></label><input id="setRotPeriod" type="number" step="any"></div>
+            </div>
+            <div class="field"><label data-i18n="linkedPair"></label>
+              <div class="pair">
+                <select id="setParamA" aria-label="parametre A">
+                  <option value="R" data-i18n="paramR"></option><option value="M" data-i18n="paramM"></option>
+                  <option value="g" data-i18n="paramG"></option><option value="rho" data-i18n="paramRho"></option>
+                </select>
+                <select id="setParamB" aria-label="parametre B">
+                  <option value="R" data-i18n="paramR"></option><option value="M" data-i18n="paramM"></option>
+                  <option value="g" data-i18n="paramG"></option><option value="rho" data-i18n="paramRho"></option>
+                </select>
+              </div>
+            </div>
+            <div class="grid2">
+              <div class="field"><label for="setR" data-i18n="fR"></label><input id="setR" type="number" step="any"></div>
+              <div class="field"><label for="setM" data-i18n="fM"></label><input id="setM" type="number" step="any"></div>
+              <div class="field"><label for="setG" data-i18n="fG"></label><input id="setG" type="number" step="any"></div>
+              <div class="field"><label for="setRho" data-i18n="fRho"></label><input id="setRho" type="number" step="any"></div>
+            </div>
+            <div class="grid2">
+              <div class="field"><label for="setFlattening" data-i18n="fFlattening"></label><input id="setFlattening" type="number" step="any"></div>
+              <div class="field"><label for="setJ2" data-i18n="fJ2"></label><input id="setJ2" type="number" step="any" placeholder="otomatik"></div>
+            </div>
+            <label class="check"><input type="checkbox" id="setRetro"><span data-i18n="retro"></span></label>
+            <label class="check"><input type="checkbox" id="setAtmo"><span data-i18n="atmoEnable"></span></label>
+            <div class="grid3">
+              <div class="field"><label for="setRho0" data-i18n="fRho0"></label><input id="setRho0" type="number" step="any"></div>
+              <div class="field"><label for="setH" data-i18n="fH"></label><input id="setH" type="number" step="any"></div>
+              <div class="field"><label for="setTop" data-i18n="fTop"></label><input id="setTop" type="number" step="any"></div>
+            </div>
+            <div class="readout" id="setEnvReadout"></div>
+          </section>
+          <section class="set-sec">
+            <h3 data-i18n="secCourt"></h3>
+            <div class="grid2">
+              <div class="field"><label for="setCourtPreset" data-i18n="courtPreset"></label>
+                <select id="setCourtPreset">
+                  <option value="moon" data-i18n="courtMoon"></option><option value="standard" data-i18n="courtStandard"></option>
+                  <option value="large" data-i18n="courtLarge"></option><option value="compact" data-i18n="courtCompact"></option>
+                  <option value="custom" data-i18n="courtCustom"></option>
+                </select></div>
+              <div class="field"><label for="setScale" data-i18n="courtScaleNum"></label><input id="setScale" type="number" step="0.01" min="0.5" max="5"></div>
+            </div>
+            <div class="grid2">
+              <div class="field"><label for="setNetHeight" data-i18n="netHeight"></label><input id="setNetHeight" type="number" step="0.001" min="0.3" max="1.5"></div>
+              <div class="field"><label for="setSurface" data-i18n="surface"></label>
+                <select id="setSurface">
+                  <option value="hard" data-i18n="surHard"></option><option value="regolith" data-i18n="surRegolith"></option>
+                  <option value="clay" data-i18n="surClay"></option><option value="grass" data-i18n="surGrass"></option>
+                  <option value="energy" data-i18n="surEnergy"></option>
+                </select></div>
+            </div>
+            <div class="grid2">
+              <div class="field"><label for="setRestitution" data-i18n="restitution"></label><input id="setRestitution" type="number" step="0.01" min="0" max="1" placeholder="—"></div>
+              <div class="field"><label for="setFriction" data-i18n="friction"></label><input id="setFriction" type="number" step="0.01" min="0" placeholder="—"></div>
+            </div>
+            <div class="readout" id="setCourtReadout"></div>
+          </section>
+        </div>
+        <div class="set-col">
+          <section class="set-sec">
+            <h3 data-i18n="secBall"></h3>
+            <div class="grid3">
+              <div class="field"><label for="setBallMass" data-i18n="ballMass"></label><input id="setBallMass" type="number" step="any" min="0.01"></div>
+              <div class="field"><label for="setBallRadius" data-i18n="ballRadius"></label><input id="setBallRadius" type="number" step="any" min="0.005"></div>
+              <div class="field"><label for="setBallCd" data-i18n="ballCd"></label><input id="setBallCd" type="number" step="any" min="0"></div>
+            </div>
+            <label class="check"><input type="checkbox" id="setMagnus"><span data-i18n="magnus"></span></label>
+          </section>
+          <section class="set-sec">
+            <h3 data-i18n="secAI"></h3>
+            <div class="grid2">
+              <div class="field"><label for="setDifficulty" data-i18n="difficulty"></label>
+                <select id="setDifficulty"><option value="easy" data-i18n="aiEasy"></option><option value="normal" data-i18n="aiNormal"></option><option value="hard" data-i18n="aiHard"></option></select></div>
+              <div class="field"><label for="setGamesToWin" data-i18n="gamesToWin"></label>
+                <select id="setGamesToWin"><option value="1">1</option><option value="2">2</option><option value="4">4</option><option value="6">6</option></select></div>
+            </div>
+            <label class="check"><input type="checkbox" id="setAutoReplay"><span data-i18n="autoReplay"></span></label>
+            <p class="hint" data-i18n="trainingInfo"></p>
+          </section>
+          <section class="set-sec">
+            <h3 data-i18n="secUI"></h3>
+            <div class="grid2">
+              <div class="field"><label for="setCamera" data-i18n="setCamera"></label><select id="setCamera"></select></div>
+              <div class="field"><label for="setLang" data-i18n="setLang"></label>
+                <select id="setLang"><option value="tr">Türkçe</option><option value="en">English</option></select></div>
+            </div>
+            <label class="check"><input type="checkbox" id="setPrediction"><span data-i18n="setPrediction"></span></label>
+            <label class="check"><input type="checkbox" id="setTrails"><span data-i18n="setTrails"></span></label>
+            <label class="check"><input type="checkbox" id="setHeatmap"><span data-i18n="setHeatmap"></span></label>
+            <label class="check"><input type="checkbox" id="setSound"><span data-i18n="setSound"></span></label>
+          </section>
+        </div>
+      </div>
+      <div class="panel-foot">
+        <button class="btn btn-ghost" id="btnResetSettings" type="button" data-i18n="btnResetDefaults"></button>
+        <button class="btn btn-primary" id="btnApplySettings" type="button" data-i18n="btnApply"></button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ KURALLAR ============ -->
+  <section class="screen hidden" id="screen-rules">
+    <div class="panel rules-panel">
+      <div class="panel-head"><h2 data-i18n="rulesTitle"></h2><button class="btn btn-ghost btn-mini" id="btnRulesClose" type="button" data-i18n="btnClose"></button></div>
+      <div class="rules-body" id="rulesBody"></div>
+    </div>
+  </section>
+
+  <!-- ============ OYUN HUD ============ -->
+  <section id="hud" class="hidden">
+    <div class="scoreboard" id="scoreboard">
+      <div class="sb-player p1" id="sbP1">
+        <span class="sb-dot"></span><span class="sb-name" id="sbName1">ORBIT-1</span>
+        <span class="sb-serve" id="sbServe1" title="Servis">●</span>
+        <span class="sb-games" id="sbGames1" title="Oyun">0</span><span class="sb-points" id="sbPoints1">0</span>
+      </div>
+      <div class="sb-mid"><span id="sbFormat"></span><span class="sb-rally" id="sbRally"></span></div>
+      <div class="sb-player p2" id="sbP2">
+        <span class="sb-points" id="sbPoints2">0</span><span class="sb-games" id="sbGames2" title="Oyun">0</span>
+        <span class="sb-serve" id="sbServe2" title="Servis">●</span><span class="sb-name" id="sbName2">ORBIT-2</span><span class="sb-dot"></span>
+      </div>
+    </div>
+    <div class="banner hidden" id="banner"><div class="banner-main" id="bannerMain"></div><div class="banner-sub" id="bannerSub"></div></div>
+    <div class="replay-badge hidden" id="replayBadge">
+      <span class="rb-time" id="replayBadgeText"></span><span class="replay-hint" data-i18n="replayHint"></span>
+      <button class="btn btn-mini btn-primary" id="btnSkipReplay" type="button" data-i18n="btnSkip"></button>
+    </div>
+    <aside class="side-card telemetry" id="telemetryCard">
+      <h3 data-i18n="hudTelemetry"></h3>
+      <div class="tel-grid" id="telGrid"></div>
+    </aside>
+    <aside class="side-card orbit-card" id="orbitCard">
+      <h3 data-i18n="hudOrbit"></h3>
+      <div class="kv-list" id="orbitList"></div>
+      <p class="hint" id="orbitNote"></p>
+    </aside>
+    <div class="controls" id="controls">
+      <button class="btn btn-primary btn-icon" id="btnPause" type="button" title="Boşluk">❚❚</button>
+      <label class="ctl-label"><span data-i18n="ctrlSpeed"></span>
+        <select id="selSpeed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select></label>
+      <label class="ctl-label"><span data-i18n="ctrlCamera"></span><select id="selCamera"></select></label>
+      <button class="btn btn-mini toggle" id="btnPrediction" type="button" data-i18n="ctrlPrediction"></button>
+      <button class="btn btn-mini toggle" id="btnTrails" type="button" data-i18n="ctrlTrails"></button>
+      <button class="btn btn-mini toggle" id="btnHeat" type="button" data-i18n="ctrlHeatmap"></button>
+      <button class="btn btn-mini" id="btnReplay" type="button" data-i18n="ctrlReplay"></button>
+      <button class="btn btn-mini" id="btnGameMenu" type="button" data-i18n="btnMenu"></button>
+    </div>
+    <div class="toast" id="toast" hidden></div>
+  </section>
+
+  <!-- ============ ANTRENMAN HUD ============ -->
+  <section id="hud-training" class="hidden">
+    <div class="train-head"><span class="kicker" data-i18n="trainLiveBadge"></span><span id="trainShotNo"></span></div>
+    <div class="train-msg hidden" id="trainMsg"></div>
+  </section>
+
+  <aside class="train-panel hidden" id="trainPanel" aria-label="AI Eğitimi">
+    <div class="panel-head"><h2 data-i18n="trainTitle"></h2><button class="btn btn-ghost btn-mini" id="btnTrainBack" type="button" data-i18n="btnBack"></button></div>
+    <p class="hint" data-i18n="trainLead"></p>
+    <div id="trainRobots"></div>
+    <div class="train-live hidden" id="trainLive">
+      <div class="train-progress"><div id="trainProgressBar"></div></div>
+      <div class="train-live-foot"><span id="trainProgressText"></span><button class="btn btn-mini" id="btnTrainStop" type="button" data-i18n="btnStop"></button></div>
+    </div>
+    <div class="train-actions">
+      <button class="btn btn-primary" id="btnStartLive" type="button" data-i18n="btnStartLive"></button>
+      <button class="btn" id="btnFastTrain" type="button" data-i18n="btnFastTrain"></button>
+    </div>
+    <p class="hint" data-i18n="trainTargetsHint"></p>
+    <p class="hint" data-i18n="trainLevelsInfo"></p>
+    <div class="readout small" id="trainReadout"></div>
+  </aside>
+
+  <!-- ============ RAPOR ============ -->
+  <section class="screen hidden" id="screen-report">
+    <div class="panel report-panel">
+      <div class="panel-head"><h2 data-i18n="reportTitle"></h2><button class="btn btn-ghost btn-mini" id="btnReportClose" type="button" data-i18n="btnClose"></button></div>
+      <div class="report-body" id="reportBody">
+        <div class="report-left" id="reportLeft"></div>
+        <div class="report-right">
+          <div class="report-card">
+            <h3 data-i18n="heatTitle"></h3>
+            <canvas id="heatCanvas" width="640" height="360"></canvas>
+            <div class="heat-legend"><span data-i18n="heatLegendLow"></span><div class="heat-bar"></div><span data-i18n="heatLegendHigh"></span></div>
+          </div>
+          <div class="report-card">
+            <h3 data-i18n="drawTitle"></h3>
+            <div class="layer-toggles" id="drawLayers"></div>
+            <div class="draw-wrap" id="drawHost"></div>
+            <p class="hint" data-i18n="drawNote"></p>
+            <div class="draw-actions">
+              <button class="btn btn-mini" id="btnDlSvg" type="button" data-i18n="btnDownloadSvg"></button>
+              <button class="btn btn-mini" id="btnDlPng" type="button" data-i18n="btnDownloadPng"></button>
+              <button class="btn btn-mini" id="btnDlDxf" type="button" data-i18n="btnDownloadDxf"></button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
