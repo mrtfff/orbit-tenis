@@ -1,5 +1,6 @@
-// Küre kort robot AI'ı: oyuncular küre yüzeyinde (birim yön `dir` ile) manyetik ayakkabılarla hareket eder.
-// Topun geleceği küre fiziğiyle öngörülür (engine.pred); uygun vuruş anı, 5 vuruş tipi ve hedef (α,β) seçilir.
+// TÜM GEZEGEN KORT robot AI'ı: her oyuncu kendi yarımküresinin tamamında (kutba kadar) hareket eder.
+// Topun geleceği küre fiziğiyle öngörülür (engine.pred); uygun vuruş anı, 5 vuruş tipi ve rakip yarımkürede
+// açık bir hedef nokta (α,β) seçilir. "Çizgi dışı" yoktur: hata = file çiti, kısa/kendi yarısı ya da uzaya kaçış.
 // (Düz kort AI'ı ai.js'te; zorluk profilleri ve eğitim etkisi aynı.)
 
 import { clamp, dot, cross } from './core/constants.js';
@@ -7,21 +8,27 @@ import { gaussian } from './physics/rand.js';
 import { sphereDir, sphereAngles, sphereAngleBetween } from './physics/sphere_court.js';
 import { AI_PROFILES, trainedSkills } from './ai.js';
 
+const DEG = Math.PI / 180, H = Math.PI / 2, PI = Math.PI;
 const norm3 = (v) => Math.hypot(v[0], v[1], v[2]) || 1e-12;
 const normalize3 = (v) => { const n = norm3(v); return [v[0] / n, v[1] / n, v[2] / n]; };
+const wrapPi = (b) => Math.atan2(Math.sin(b), Math.cos(b));
+
+// Vuruş tipine göre güvenilir en büyük merkez açı (derece): daha uzağa çözücü zorlanır / lob kaçış hızını aşar
+const MAX_DELTA = { flat: 140, topspin: 132, slice: 122, lob: 84, smash: 150 };
 
 export class RobotAISphere {
   constructor(index, { side, rng, difficulty = 'normal', trainingLevel = 0, court } = {}) {
     const prof = AI_PROFILES[difficulty] || AI_PROFILES.normal;
     const sk = trainedSkills(prof, trainingLevel);
     this.index = index;
-    this.side = side; // −1: α<0 (ORBIT-1), +1: α>0 (ORBIT-2)
+    this.side = side;      // −1: α<0 (ORBIT-1), +1: α>0 (ORBIT-2)
+    this.sg = side < 0 ? -1 : 1;
     this.court = court; this.Rc = court.Rc;
     this.rng = rng;
     this.difficulty = difficulty;
     this.aimErr = sk.aimErr; this.reactTime = sk.react; this.foot = sk.foot; this.errRate = sk.errRate; this.serveErr = sk.serveErr;
     this.smashProb = prof.smashProb; this.lobProb = prof.lobProb; this.trainingLevel = sk.level;
-    this.vmaxBase = 4.7 * this.foot; // m/s (manyetik ayakkabı)
+    this.vmaxBase = 4.7 * this.foot; // m/s (manyetik ayakkabı); Ay'da 31 m'lik yarımkürede rahat
     this.accel = 16;
     this.reach = 1.62; this.reachHigh = 3.2;
     this.dir = [this.side, 0, 0]; // birim konum (küre üzerinde)
@@ -46,7 +53,7 @@ export class RobotAISphere {
     return ang * this.Rc <= this.reach + 0.18;
   }
 
-  /** Küre yüzeyinde büyük-daire boyunca hedef yöne yürü (hedef oyuncunun oynanabilir bölgesine kırpılır). */
+  /** Küre yüzeyinde büyük-daire boyunca hedef yöne yürü (hedef kendi yarımküresine kırpılır). */
   _moveToDir(engine, targetDir, dt, slow = false) {
     const c = this.court;
     const td = c.clampDir(this.index, targetDir);
@@ -56,13 +63,11 @@ export class RobotAISphere {
     const vmax = this.vmaxBase * (slow ? 0.5 : 1);
     if (ang < 0.0005) { this.vel3 = [0, 0, 0]; this.pos3 = this.dir.map((v) => v * this.Rc); return; }
     const arc = ang * this.Rc;
-    // hedefe yaklaşırken yavaşla (salınım yapmasın)
     const vWanted = Math.min(vmax, arc / Math.max(dt, 1e-4));
     const stepAng = (vWanted * dt) / this.Rc;
     if (stepAng >= ang) {
       this.dir = td;
     } else {
-      // teğet yön
       const t = [td[0] - this.dir[0] * cosA, td[1] - this.dir[1] * cosA, td[2] - this.dir[2] * cosA];
       const tl = norm3(t) || 1; const u = [t[0] / tl, t[1] / tl, t[2] / tl];
       const ca = Math.cos(stepAng), sa = Math.sin(stepAng);
@@ -72,7 +77,7 @@ export class RobotAISphere {
     if (dt > 1e-6) this.vel3 = [(newPos[0] - this.pos3[0]) / dt, (newPos[1] - this.pos3[1]) / dt, (newPos[2] - this.pos3[2]) / dt];
     this.pos3 = newPos;
   }
-  /** Görsel (2B alan) uyumluluğu: x,z konumun izdüşümü. */
+  /** Düz kort uyumluluğu: x,z izdüşümü. */
   get x() { return this.pos3[0]; }
   get z() { return this.pos3[2]; }
 
@@ -80,14 +85,11 @@ export class RobotAISphere {
     if (own) { this.seenHit = engine.hitSerial; this.react = 0; this.plan = null; this.swing = 0.34; }
   }
 
-  _ang(alpha, beta) { return sphereDir(alpha, beta); }
-
   // ------------------------------------------------------------------ servis
   updateServe(engine, dt, isServer) {
     const c = this.court;
-    const sg = this.index === 0 ? -1 : 1;
     if (isServer) {
-      const sp = sphereDir(sg * Math.min(c.alphaMax, c.alphaL + 3.5 * Math.PI / 180), 0);
+      const sp = c.serveDir(this.index);
       const ang = sphereAngleBetween(this.dir, sp) * this.Rc;
       if (!engine.serve.tossed) {
         this._moveToDir(engine, sp, dt, ang < 0.3);
@@ -108,7 +110,7 @@ export class RobotAISphere {
       }
       return null;
     }
-    const rp = sphereDir(-sg * (c.alphaL - 3 * Math.PI / 180), 0);
+    const rp = c.receiveDir(this.index);
     const ang = sphereAngleBetween(this.dir, rp) * this.Rc;
     this._moveToDir(engine, rp, dt, ang < 0.35);
     return null;
@@ -116,18 +118,16 @@ export class RobotAISphere {
 
   _prepareServePlan(engine) {
     const c = this.court, rng = this.rng;
-    const oppSg = this.index === 0 ? 1 : -1;
+    const oppSg = -this.sg;
     const shotType = rng() < 0.55 ? 'topspin' : 'flat';
-    let a = oppSg * c.alphaS * (0.35 + 0.55 * rng());
-    let b = (rng() < 0.5 ? -1 : 1) * c.betaS * (0.18 + 0.35 * rng());
-    a += gaussian(rng) * this.aimErr * 0.35 / c.Rc;
-    b += gaussian(rng) * this.aimErr * 0.7 / c.Rc;
+    // rakip yarımkürede, kutba yakın olmayan bir hedef (çözücünün güvenilir menzilinde)
+    let a = oppSg * H * (0.28 + 0.34 * rng());                 // 25°–56°
+    let b = (rng() * 2 - 1) * 0.35 * PI;                       // ±63° boylam
+    a += gaussian(rng) * this.aimErr * 0.6 / c.Rc;
+    b += gaussian(rng) * this.aimErr * 1.0 / c.Rc;
     let errorMode = null;
-    if (rng() < this.serveErr) {
-      errorMode = rng() < 0.45 ? 'net' : 'out';
-      if (errorMode === 'out') { if (rng() < 0.5) a = oppSg * (c.alphaL + 0.05 + 0.09 * rng()); else b = Math.sign(b || 1) * (c.betaS + 0.03 + 0.07 * rng()); }
-    }
-    this.servePlan = { shotType, targetDir: sphereDir(a, b), errorMode, spinScale: 1, thetaDeg: shotType === 'flat' ? 12 : 13 };
+    if (rng() < this.serveErr) { const e = rng(); errorMode = e < 0.5 ? 'net' : (e < 0.78 ? 'short' : 'escape'); }
+    this.servePlan = { shotType, targetDir: sphereDir(a, wrapPi(b)), errorMode, spinScale: 1, thetaDeg: shotType === 'flat' ? 12 : 13 };
   }
 
   // ------------------------------------------------------------------ ralli
@@ -137,11 +137,10 @@ export class RobotAISphere {
     if (ball.active && this.seenHit >= 0 && this.react > 0) { this.react -= dt; this._moveToDir(engine, this.targetDir, dt, true); return null; }
     const st = ball.state;
     const onMySide = this.side * st.pos[0] > 0.15;
-    // kendi vuruşum geçerli sekme yapmadıysa: vuruş hakkım yok, toparlanma pozisyonuna dön
+    // kendi vuruşum geçerli sekme yapmadıysa: vuruş hakkım yok, eve dön
     if (rules.lastHitter === this.index && !rules.validBounce) {
       this.plan = null;
-      const rec = sphereDir(this.side * c.alphaL * 0.7, 0);
-      this._moveToDir(engine, rec, dt);
+      this._moveToDir(engine, c.homeDir(this.index), dt);
       return null;
     }
     if (!this.plan && engine.pred) this._makePlan(engine, engine.pred);
@@ -150,17 +149,16 @@ export class RobotAISphere {
       else this._moveToDir(engine, this.plan.standDir, dt);
     } else if (engine.pred) {
       const b0 = engine.pred.bounces[0];
-      let td = sphereDir(this.side * c.alphaL * 0.62, 0);
+      let td = c.homeDir(this.index);
       if (b0 && c.sideOfPos(b0.pos) === this.index) td = b0.pos;
       this._moveToDir(engine, td, dt);
     }
     if (ball.active && onMySide && rules.canHit(this.index) && this.inReach(st.pos)) {
       if (!this.plan) {
         this.counters.emergency += 1;
-        const oppSg = this.index === 0 ? 1 : -1;
-        const alt = norm3(st.pos) - this.Rc;
+        const oppSg = -this.sg, alt = norm3(st.pos) - this.Rc;
         const type = alt >= 1.95 ? 'smash' : 'flat';
-        this.plan = { shotType: type, targetDir: sphereDir(oppSg * c.alphaL * 0.55, (this.rng() - 0.5) * c.betaS * 0.6), errorMode: null, spinScale: 1, hitAbsT: engine.time };
+        this.plan = { shotType: type, targetDir: sphereDir(oppSg * H * 0.5, (this.rng() - 0.5) * PI), errorMode: null, spinScale: 1, hitAbsT: engine.time };
       }
       if (engine.time >= this.plan.hitAbsT - 0.07) {
         const shot = { shotType: this.plan.shotType, targetDir: [...this.plan.targetDir], errorMode: this.plan.errorMode, spinScale: this.plan.spinScale };
@@ -171,6 +169,24 @@ export class RobotAISphere {
     return null;
   }
 
+  /** Rakip yarımkürede açık bir hedef (α,β) seç: vuruş noktasından çözülebilir uzaklıkta, rakipten uzak. */
+  _pickTarget(hitDir, shotType, oppDir) {
+    const c = this.court, rng = this.rng, oppSg = -this.sg;
+    const maxDelta = (MAX_DELTA[shotType] ?? 130) * DEG;
+    let best = null, bestScore = -Infinity;
+    for (let k = 0; k < 22; k++) {
+      const ta = oppSg * (c.alphaNet + (H - c.alphaNet) * (0.12 + 0.82 * rng()));
+      const tb = (rng() * 2 - 1) * 0.92 * PI;
+      const td = sphereDir(ta, tb);
+      const delta = sphereAngleBetween(hitDir, td);
+      const oppArc = sphereAngleBetween(oppDir, td) * c.Rc;
+      const over = Math.max(0, delta - maxDelta) / DEG; // hedef çok uzaksa ceza (çözücü zorlanır)
+      const score = Math.min(oppArc, 26) - over * 0.75 + rng() * 1.4;
+      if (score > bestScore) { bestScore = score; best = { ta, tb, td, delta, oppArc, over }; }
+    }
+    return best;
+  }
+
   _makePlan(engine, pred) {
     this.plan = null;
     const c = this.court, rules = engine.match, rng = this.rng, Rc = c.Rc, rb = engine.phys.radius;
@@ -178,18 +194,13 @@ export class RobotAISphere {
     if (!samples || samples.length < 2) return;
     const lastHitter = rules.lastHitter;
     const b0 = pred.bounces[0];
-    // Rakibin gönderdiği top aut/file/yörünge olacaksa dokunma (geçerli sekme yoksa)
+    // Rakip vurduysa ve top bana gelmiyorsa (kendi yarısına kısa düşecek / fileye takılacak / kaçacak) dokunma
     if (!rules.validBounce && lastHitter !== null && lastHitter !== this.index) {
-      if (b0) {
-        const side0 = c.sideOfPos(b0.pos);
-        if (side0 === this.index && !c.inSinglesDir(normalize3(b0.pos))) { this.counters.bailOut++; return; } // aut
-        if (side0 !== this.index) { this.counters.bailOut++; return; } // başka yarıya düşecek (ör. file sonrası)
-      } else if (pred.nets.length) { this.counters.bailOut++; return; }
-      else if (pred.leftArena) { this.counters.bailOut++; return; } // kaçacak
+      if (b0) { if (c.sideOfPos(b0.pos) !== this.index) { this.counters.bailOut++; return; } }
+      else if (pred.nets.length || pred.leftArena) { this.counters.bailOut++; return; }
     }
     const tEnd = pred.leftArena ? pred.leftArena.t : pred.duration;
-    let best = null, bestScore = -Infinity;
-    let bouncesSeen = 0;
+    let best = null, bestScore = -Infinity, bouncesSeen = 0;
     const rSurf = Rc + rb;
     for (const s of samples) {
       if (s.bounce) bouncesSeen = s.bounce;
@@ -198,7 +209,6 @@ export class RobotAISphere {
       const alt = Math.hypot(s.x, s.y, s.z) - rSurf;
       if (alt < 0.3 || alt > this.reachHigh - 0.2) continue;
       const sd = normalize3([s.x, s.y, s.z]);
-      // topun yüzey teğetsel hızı (arkada duracak pozisyon için)
       const n = sd; const vn = s.vx * n[0] + s.vy * n[1] + s.vz * n[2];
       const vh = [s.vx - vn * n[0], s.vy - vn * n[1], s.vz - vn * n[2]];
       const vl = norm3(vh);
@@ -215,47 +225,35 @@ export class RobotAISphere {
       if (arrival > s.t + 0.1) continue;
       const smash = alt >= 1.95 && alt <= this.reachHigh - 0.1;
       const afterBounce = (rules.bouncesOnSide[this.index] + bouncesSeen) >= 1;
-      let score = -Math.abs(alt - (smash ? 2.25 : 1.15)) - 0.045 * s.t + (afterBounce ? 0.7 : 0) + (smash ? 0.45 : 0);
+      const score = -Math.abs(alt - (smash ? 2.25 : 1.15)) - 0.045 * s.t + (afterBounce ? 0.7 : 0) + (smash ? 0.45 : 0);
       if (score > bestScore) { bestScore = score; best = { s, stanceDir, smash, arc, t: s.t }; }
     }
     if (!best) { this.counters.noCandidate++; return; }
     const s = best.s, alt = Math.hypot(s.x, s.y, s.z) - rSurf;
     const hitAbsT = engine.time + s.t;
-    // --- vuruş tipi & hedef (α,β) — rakip yarımküre
+    const hitDir = normalize3([s.x, s.y, s.z]);
+    // --- vuruş tipi (rakip fileye yakınsa lob, yüksek topta smaç)
     const opp = engine.ais[1 - this.index];
     const oppAng = sphereAngles(opp.dir);
-    const oppSg = this.index === 0 ? 1 : -1;
-    const oppNearNet = Math.abs(oppAng.alpha) < c.alphaS * 0.9;
-    const openDir = oppAng.beta >= 0 ? -1 : 1;
-    let shotType, ta, tb;
+    const oppNearNet = Math.abs(oppAng.alpha) < c.alphaS * 1.15;
     const r = rng();
-    if (best.smash && r < this.smashProb) {
-      shotType = 'smash';
-      ta = oppSg * c.alphaL * (0.35 + 0.32 * rng()); tb = openDir * c.betaS * (0.32 + 0.42 * rng());
-    } else if (oppNearNet && r < this.lobProb) {
-      shotType = 'lob';
-      ta = oppSg * c.alphaL * (0.8 + 0.12 * rng()); tb = openDir * c.betaS * (0.18 + 0.32 * rng());
-    } else {
-      const w = rng();
-      shotType = w < 0.36 ? 'flat' : w < 0.72 ? 'topspin' : 'slice';
-      ta = oppSg * c.alphaL * (0.58 + 0.3 * rng()); tb = openDir * c.betaS * (0.24 + 0.46 * rng());
-      if (shotType === 'slice' && oppNearNet && rng() < 0.35) ta = oppSg * c.alphaL * (0.26 + 0.16 * rng());
-    }
-    ta += gaussian(rng) * this.aimErr * 0.5 / Rc;
-    tb += gaussian(rng) * this.aimErr / Rc;
-    // hata olasılığı: temel × baskı (uzun ralli) × zorluk (topa zor yetişme)
+    let shotType;
+    if (best.smash && r < this.smashProb) shotType = 'smash';
+    else if (oppNearNet && rng() < this.lobProb) shotType = 'lob';
+    else { const w = rng(); shotType = w < 0.36 ? 'flat' : w < 0.72 ? 'topspin' : 'slice'; }
+    // --- hedef: rakip yarımkürede açık nokta + yetenek hatası (açısal)
+    const pick = this._pickTarget(hitDir, shotType, opp.dir);
+    let ta = pick.ta, tb = pick.tb;
+    const errA = gaussian(rng) * this.aimErr * 0.55 / Rc, errB = gaussian(rng) * this.aimErr * 1.0 / Rc;
+    ta += errA * this.sg; tb = wrapPi(tb + errB);
+    // hata olasılığı: temel × baskı (uzun ralli) × zorlanma
     const stretched = best.arc / this.vmaxBase + 0.12 > 0.78 * s.t;
     const pressure = (1 + Math.max(0, rules.rallyHits - 3) * 0.22) * (stretched ? 2.4 : 1);
     const errProb = Math.min(0.65, this.errRate * pressure);
     let errorMode = null;
-    if (rng() < errProb) {
-      errorMode = rng() < 0.45 ? 'net' : 'out';
-      if (errorMode === 'out') {
-        if (rng() < 0.5) ta = oppSg * (c.alphaL + 0.05 + 0.09 * rng());
-        else tb = Math.sign(tb || 1) * (c.betaS + 0.03 + 0.07 * rng());
-      }
-    }
-    ta = clamp(ta, -Math.PI / 2 + 2 * Math.PI / 180, Math.PI / 2 - 2 * Math.PI / 180);
+    if (rng() < errProb) { const e = rng(); errorMode = e < 0.5 ? 'net' : (e < 0.8 ? 'short' : 'escape'); }
+    const mag = clamp(Math.abs(ta), 4 * DEG, H - 0.04);
+    ta = this.sg > 0 ? -mag : mag; // hedef daima RAKİP yarımkürede (kendi yarısına düşen top yalnızca 'short' hatasıyla olur)
     this.plan = {
       hitAbsT, hitX: s.x, hitY: alt, hitZ: s.z, standDir: best.stanceDir,
       shotType, targetDir: sphereDir(ta, tb), targetAngles: [ta, tb], errorMode,

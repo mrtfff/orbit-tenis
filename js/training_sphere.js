@@ -1,6 +1,7 @@
-// AI Eğitimi — KÜRE KORT: robotlar küre yüzeyindeki 6 hedef bölgeye vuruş yapar; isabet → XP → seviye.
+// AI Eğitimi — TÜM GEZEGEN KORT: robotlar rakip yarımküredeki 6 hedef bölgeye vuruş yapar; isabet → XP → seviye.
 // TrainingSession (düz kort) ile aynı olay/arayüz: train_start, train_launch, train_shot, train_done.
-// Hedefler (α, β) açısal bölgelerdir; rapor/plan koordinatları yüzey açılımıdır (x = Rc·α, z = Rc·β).
+// Hedefler (α, β) açısal bölgelerdir (her yarımkürede 2 derin köşe + 1 orta); rapor/plan koordinatları
+// yüzey açılımıdır (x = Rc·α, z = Rc·β).
 
 import { SpherePhysics, solveSphereShot } from './physics/sphere_ball.js';
 import { sphereCourt, sphereDir, sphereAngles, sphereAngleBetween, SPHERE_DEFAULTS } from './physics/sphere_court.js';
@@ -9,16 +10,17 @@ import { buildPlanetDesc } from './world.js';
 import { mulberry32, gaussian } from './physics/rand.js';
 import { AI_PROFILES, trainedSkills } from './ai.js';
 import { TRAIN_MAX_LEVEL, TRAIN_XP_PER_LEVEL, TRAIN_SHOT_XP, TRAIN_HIT_XP } from './training.js';
+import { clamp } from './core/constants.js';
 
 const DEG = Math.PI / 180;
 
-/** Küre yüzeyinde 6 hedef bölge: her yarıda 2 derin köşe + 1 orta. */
+/** Tüm gezegen kort: her yarımkürede 2 derin köşe (kutba ve boylama yakın) + 1 orta hedef bölgesi. */
 export function makeSphereTargets(court) {
-  const R = court.Rc, aL = court.alphaL, bS = court.betaS;
-  const r = Math.max(1.25, 0.1 * R * bS + 0.95); // yay uzunluğu cinsinden yarıçap [m]
+  const R = court.Rc;
+  const r = Math.max(1.5, 0.07 * Math.PI * R / 2 + 0.6); // yay uzunluğu cinsinden yarıçap [m] (~2.25 m, R=15)
   const defs = [
-    [1, aL * 0.82, bS * 0.6], [1, aL * 0.82, -bS * 0.6], [1, aL * 0.55, 0],
-    [0, -aL * 0.82, bS * 0.6], [0, -aL * 0.82, -bS * 0.6], [0, -aL * 0.55, 0],
+    [1, 54 * DEG, 70 * DEG], [1, 54 * DEG, -70 * DEG], [1, 30 * DEG, 0],
+    [0, -54 * DEG, 70 * DEG], [0, -54 * DEG, -70 * DEG], [0, -30 * DEG, 0],
   ];
   return defs.map(([side, alpha, beta], i) => ({
     side, alpha, beta, idx: i, r, dir: sphereDir(alpha, beta),
@@ -59,15 +61,16 @@ export class SphereTrainingSession {
     const target = cand[Math.floor(this.rng() * cand.length)];
     const r0 = this.rng();
     const shotType = r0 < 0.42 ? 'topspin' : r0 < 0.78 ? 'flat' : 'slice';
-    // başlangıç: kendi baseline yakını, rastgele yan; top yüzeyden ~1.0–1.35 m yukarıda
-    const alphaF = side * (c.alphaL - (1.0 - 1.2 * this.rng()) / R);
-    const betaF = (this.rng() * 2 - 1) * c.betaS * 0.55;
-    const dirF = sphereDir(alphaF, betaF);
+    // başlangıç: kendi yarımküresinde, hedefe ~100–125° uzaklıkta (çözücünün güvenilir menzili)
+    const alphaF = side * (60 + 8 * (this.rng() * 2 - 1)) * DEG;
+    const bF = target.beta + (this.rng() * 2 - 1) * 52 * DEG;
+    const dirF = sphereDir(alphaF, Math.atan2(Math.sin(bF), Math.cos(bF)));
     const hF = 1.0 + 0.35 * this.rng();
     const from = [dirF[0] * (R + hF), dirF[1] * (R + hF), dirF[2] * (R + hF)];
     // nişan: hedef açı + yeteneğe bağlı Gauss hatası (yüzeyde metre → açı)
-    const aimA = target.alpha + side * gaussian(this.rng) * sk.aimErr * 0.8 / R;
-    const aimB = target.beta + gaussian(this.rng) * sk.aimErr * 1.5 / R;
+    // hata yüzeyde metre cinsinden: α yönünde Rc·dα, β yönünde Rc·cosα·dβ (kutuplara yakın boylam daha dar)
+    const aimA = clamp(target.alpha + side * gaussian(this.rng) * sk.aimErr * 0.8 / R, -Math.PI / 2 + 0.03, Math.PI / 2 - 0.03);
+    const aimB = target.beta + gaussian(this.rng) * sk.aimErr * 1.5 / (R * Math.max(0.45, Math.cos(target.alpha)));
     const aimDir = sphereDir(aimA, aimB);
     let shot = solveSphereShot(this.phys, from, aimDir, { shotType, spinScale: 0.95 + 0.1 * this.rng() });
     if (!shot) shot = solveSphereShot(this.phys, from, aimDir, { shotType, thetaDeg: 18 });

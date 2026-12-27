@@ -195,51 +195,39 @@ export class Scene3D {
     return geo;
   }
 
-  /** Küre yüzeyi üzerinde eğri şerit (çizgi): dirs = (N+1) birim yön dizisi. */
-  _sphereRibbon(dirs, width, color, R, off = 0.022, opacity = 1) {
-    const n = dirs.length; if (n < 2) return null;
-    const pos = new Float32Array(n * 2 * 3), idx = [];
-    for (let i = 0; i < n; i++) {
-      const d = dirs[i];
-      const a = dirs[Math.max(0, i - 1)], b = dirs[Math.min(n - 1, i + 1)];
-      let tx = b[0] - a[0], ty = b[1] - a[1], tz = b[2] - a[2];
-      // teğeti yüzeye izdüşür
-      const dt = tx * d[0] + ty * d[1] + tz * d[2]; tx -= dt * d[0]; ty -= dt * d[1]; tz -= dt * d[2];
-      const tl = Math.hypot(tx, ty, tz) || 1; tx /= tl; ty /= tl; tz /= tl;
-      // perp = d × t
-      let px = d[1] * tz - d[2] * ty, py = d[2] * tx - d[0] * tz, pz = d[0] * ty - d[1] * tx;
-      const pl = Math.hypot(px, py, pz) || 1; px /= pl; py /= pl; pz /= pl;
-      const rad = R + off, hw = width / 2;
-      pos[i * 6] = d[0] * rad + px * hw; pos[i * 6 + 1] = d[1] * rad + py * hw; pos[i * 6 + 2] = d[2] * rad + pz * hw;
-      pos[i * 6 + 3] = d[0] * rad - px * hw; pos[i * 6 + 4] = d[1] * rad - py * hw; pos[i * 6 + 5] = d[2] * rad - pz * hw;
-      if (i < n - 1) { const a0 = i * 2; idx.push(a0, a0 + 1, a0 + 2, a0 + 1, a0 + 3, a0 + 2); }
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setIndex(idx);
-    const mat = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: opacity < 1, opacity });
-    const m = new THREE.Mesh(geo, mat); this.worldGroup.add(m); return m;
-  }
-  /** α = sabit (β, b0→b1) eğrisi. */
-  _arcConstA(a, b0, b1, segs = 64) { const out = []; for (let i = 0; i <= segs; i++) out.push(sphereDir(a, b0 + (b1 - b0) * i / segs)); return out; }
-  /** β = sabit (α, a0→a1) eğrisi. */
-  _arcConstB(b, a0, a1, segs = 64) { const out = []; for (let i = 0; i <= segs; i++) out.push(sphereDir(a0 + (a1 - a0) * i / segs, b)); return out; }
-
-  /** Küre zemin dokusu: koyu uzay-çeliği + ince enlem/boylam (α,β) CAD ızgarası. */
-  _sphereBaseTexture() {
-    const W = 1024, H = 512, cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d');
-    const grd = g.createLinearGradient(0, 0, 0, H); grd.addColorStop(0, '#0b1a2e'); grd.addColorStop(0.5, '#0f2238'); grd.addColorStop(1, '#0b1a2e');
-    g.fillStyle = grd; g.fillRect(0, 0, W, H);
-    // hafif prosedürel doku (kayalık/regolit hissi)
+  /**
+   * TÜM GEZEGEN KORT dokusu (equirectangular): x = (α+90°)/180°, y = (β+180°)/360°.
+   * Zemin = seçilen kort zemini; ince enlem/boylam CAD ızgarası + beyaz işaretler: ekvator (file hattı),
+   * iki servis yayı (α = ±αS), iki başlangıç meridyeni (β = 0° ve ±180° kesim) ve kutup halkaları.
+   */
+  _sphereCourtTexture(court, surface) {
+    const W = 2048, H = 1024, PI = Math.PI, DEG = PI / 180;
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d');
+    const px = (a) => (a + PI / 2) / PI * W, py = (b) => (b + PI) / (2 * PI) * H;
+    const col = SURFACE_COLORS[surface?.id] ?? SURFACE_COLORS.hard;
+    const cr = (col >> 16) & 255, cg = (col >> 8) & 255, cb = col & 255;
+    g.fillStyle = `rgb(${cr},${cg},${cb})`; g.fillRect(0, 0, W, H);
+    // hafif prosedürel doku (düşük kontrast benekler)
     const rnd = rngFrom(hashSeed(this.planet?.name || 'moon') ^ 0x51f3);
-    for (let i = 0; i < 900; i++) {
-      const x = rnd() * W, y = rnd() * H, r = 1 + rnd() * 5;
-      g.fillStyle = rnd() < 0.5 ? 'rgba(120,160,210,0.035)' : 'rgba(0,0,0,0.06)';
-      g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+    for (let i = 0; i < 2600; i++) {
+      const x = rnd() * W, y = rnd() * H, r = 1 + rnd() * 6;
+      g.fillStyle = rnd() < 0.5 ? `rgba(${Math.min(255, cr + 40)},${Math.min(255, cg + 50)},${Math.min(255, cb + 60)},0.045)` : 'rgba(0,0,0,0.055)';
+      g.beginPath(); g.arc(x, y, r, 0, PI * 2); g.fill();
     }
-    // ızgara: α = sabit (dikey), β = sabit (yatay)
+    // ince lat/long CAD ızgarası (α: 6°, β: 12°)
     g.lineWidth = 1;
-    for (let a = -90; a <= 90; a += 6) { const x = (a + 90) / 180 * W; g.strokeStyle = a === 0 ? 'rgba(90,150,220,0.4)' : 'rgba(70,120,190,0.20)'; g.beginPath(); g.moveTo(x + 0.5, 0); g.lineTo(x + 0.5, H); g.stroke(); }
-    for (let b = -180; b <= 180; b += 12) { const y = (b + 180) / 360 * H; g.strokeStyle = b === 0 ? 'rgba(90,150,220,0.45)' : 'rgba(70,120,190,0.18)'; g.beginPath(); g.moveTo(0, y + 0.5); g.lineTo(W, y + 0.5); g.stroke(); }
+    for (let a = -84; a <= 84; a += 6) { const x = px(a * DEG); g.strokeStyle = 'rgba(8,22,44,0.30)'; g.beginPath(); g.moveTo(x + 0.5, 0); g.lineTo(x + 0.5, H); g.stroke(); }
+    for (let b = -174; b <= 174; b += 12) { const y = py(b * DEG); g.strokeStyle = 'rgba(8,22,44,0.26)'; g.beginPath(); g.moveTo(0, y + 0.5); g.lineTo(W, y + 0.5); g.stroke(); }
+    // beyaz işaretler (tüm gezegen = kort)
+    const vline = (x, w, alpha = 0.9) => { g.fillStyle = `rgba(242,247,255,${alpha})`; g.fillRect(Math.round(x - w / 2), 0, w, H); };
+    const hline = (y, w, alpha = 0.9) => { g.fillStyle = `rgba(242,247,255,${alpha})`; g.fillRect(0, Math.round(y - w / 2), W, w); };
+    // kutup halkaları (kutuplara 2.2° kala) + başlangıç meridyenleri (β=0 ön, β=±180 kesim)
+    for (const sg of [-1, 1]) vline(px(sg * (PI / 2 - 2.2 * DEG)), 3, 0.55);
+    hline(py(0), 3, 0.8); hline(2, 4, 0.6); hline(H - 2, 4, 0.6);
+    // servis yayları (ekvatordan ±αS)
+    for (const sg of [-1, 1]) vline(px(sg * court.serviceAlpha), 3, 0.8);
+    // ekvator çizgisi (file çitinin altında)
+    vline(W / 2, 5, 0.9);
     const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
     return tex;
   }
@@ -259,40 +247,18 @@ export class Scene3D {
   }
 
   _buildSphereWorld(planet, court, surface) {
-    const Rc = court.Rc, hNet = court.netHeight, aL = court.alphaL, bS = court.betaS, bD = court.betaD, aS = court.alphaS;
-    const aMax = court.alphaMax, bMax = court.betaMax, lw = Math.max(0.055, 0.0035 * Rc);
+    const Rc = court.Rc, hNet = court.netHeight;
     const isEarth = /d(ü|u)nya|earth/i.test(planet.name || '');
     this._buildSky(planet, isEarth);
 
-    // --- gezegen gövdesi (ızgara dokulu küre)
-    const baseMat = new THREE.MeshStandardMaterial({ map: this._sphereBaseTexture(), color: 0xbfd4f0, roughness: 0.94, metalness: 0.06 });
-    const base = new THREE.Mesh(this._sphereGridGeometry(Rc, -Math.PI / 2, Math.PI / 2, -Math.PI, Math.PI, 96, 96, 0), baseMat);
-    base.receiveShadow = true; this.worldGroup.add(base);
-    // --- oyun alanı apronu (açılımda arena sınırı)
-    const apronMat = new THREE.MeshStandardMaterial({ color: COL.apron, roughness: 0.95, metalness: 0.02, polygonOffset: true, polygonOffsetFactor: -1 });
-    const apron = new THREE.Mesh(this._sphereGridGeometry(Rc, -aMax, aMax, -bMax, bMax, 72, 56, 0.006), apronMat);
-    apron.receiveShadow = true; this.worldGroup.add(apron);
-    // --- oyun zemini (çiftler alanı)
-    const surfColor = SURFACE_COLORS[surface?.id] ?? SURFACE_COLORS.hard;
-    const courtMat = new THREE.MeshStandardMaterial({ color: surfColor, roughness: surface?.id === 'energy' ? 0.5 : 0.92, metalness: 0.04, emissive: surface?.id === 'energy' ? 0x072033 : 0x000000, emissiveIntensity: 0.4, polygonOffset: true, polygonOffsetFactor: -2 });
-    const courtMesh = new THREE.Mesh(this._sphereGridGeometry(Rc, -aL, aL, -bD, bD, 72, 56, 0.012), courtMat);
-    courtMesh.receiveShadow = true; this.worldGroup.add(courtMesh);
-    // --- çizgiler (yüzey üzerinde şeritler)
-    const oLine = 0.024;
-    for (const z of [-bS, bS]) this._sphereRibbon(this._arcConstB(z, -aL, aL, 72), lw, COL.line, Rc, oLine);
-    for (const z of [-bD, bD]) this._sphereRibbon(this._arcConstB(z, -aL, aL, 72), lw, COL.line, Rc, oLine);
-    for (const x of [-aL, aL]) this._sphereRibbon(this._arcConstA(x, -bD, bD, 64), lw, COL.line, Rc, oLine);
-    for (const x of [-aS, aS]) this._sphereRibbon(this._arcConstA(x, -bS, bS, 56), lw, COL.line, Rc, oLine);
-    this._sphereRibbon(this._arcConstB(0, -aS, aS, 56), lw, COL.line, Rc, oLine);
-    for (const x of [-aL, aL]) this._sphereRibbon(this._arcConstA(x, -0.12 / Rc, 0.12 / Rc, 8), lw, COL.line, Rc, oLine); // orta işaretleri
-    // file hattı (yüzeyde ince)
-    this._sphereRibbon(this._arcConstA(0, -bMax, bMax, 96), lw * 0.7, 0x9fb6d6, Rc, 0.02);
-    // arena sınırı (mavi ince çerçeve)
-    const railW = 0.05, oRail = 0.02;
-    for (const s of [-1, 1]) {
-      this._sphereRibbon(this._arcConstB(s * bMax, -aMax, aMax, 80), railW, COL.rail, Rc, oRail, 0.9);
-      this._sphereRibbon(this._arcConstA(s * aMax, -bMax, bMax, 72), railW, COL.rail, Rc, oRail, 0.9);
-    }
+    // --- TÜM GEZEGEN = KORT: tek parça küre; yüzey dokusu saha zemini + işaretler (ekvator, servis yayları, meridyenler)
+    const courtMat = new THREE.MeshStandardMaterial({
+      map: this._sphereCourtTexture(court, surface), color: 0xffffff, roughness: surface?.id === 'energy' ? 0.5 : 0.92, metalness: 0.04,
+      emissive: surface?.id === 'energy' ? 0x072033 : 0x000000, emissiveIntensity: 0.35,
+    });
+    // uv: u → α (P1 kutbu → P2 kutbu), v → 1 − (β+π)/2π; doku canvas'ı y=(β+π)/2π ile çizildiğinden flipY ile eşleşir
+    const planetMesh = new THREE.Mesh(this._sphereGridGeometry(Rc, -Math.PI / 2, Math.PI / 2, -Math.PI, Math.PI, 144, 96, 0, (u, v) => [u, 1 - v]), courtMat);
+    planetMesh.receiveShadow = true; this.worldGroup.add(planetMesh);
     // --- ince kubbe atmosferi (atmosfer açıksa görünür ışık halesi)
     if (planet.atmosphere && planet.atmosphere.enabled) {
       const halo = new THREE.Mesh(new THREE.SphereGeometry(Rc * 1.085, 48, 32), new THREE.MeshBasicMaterial({ color: 0x4fd1ff, transparent: true, opacity: 0.05, side: THREE.BackSide, depthWrite: false, blending: THREE.AdditiveBlending }));
@@ -358,8 +324,8 @@ export class Scene3D {
     this.T.predDot = new THREE.Mesh(new THREE.CircleGeometry(0.12, 16), new THREE.MeshBasicMaterial({ color: 0x45d483, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false }));
     this.T.predDot.visible = false; this.dynamicGroup.add(this.T.predDot);
     this.T.bounceGroup = new THREE.Group(); this.dynamicGroup.add(this.T.bounceGroup);
-    // ısı haritası: küre yüzeyine oturan eğri yama (doku app'ten gelir)
-    const heat = new THREE.Mesh(this._sphereGridGeometry(Rc + 0.05, -court.alphaL - 0.15, court.alphaL + 0.15, -court.betaS - 0.15, court.betaS + 0.15, 8, 8, 0), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.86, depthWrite: false, side: THREE.DoubleSide }));
+    // ısı haritası: tüm gezegen kabuğu (equirect doku app'ten gelir; aynı uv eşlemesi)
+    const heat = new THREE.Mesh(this._sphereGridGeometry(Rc + 0.04, -Math.PI / 2, Math.PI / 2, -Math.PI, Math.PI, 96, 64, 0, (u, v) => [u, 1 - v]), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.92, depthWrite: false, side: THREE.DoubleSide }));
     heat.visible = false; heat.renderOrder = 1; this.dynamicGroup.add(heat); this.T.heatPlane = heat;
     this.T.targetGroup = new THREE.Group(); this.T.targetGroup.visible = false; this.dynamicGroup.add(this.T.targetGroup);
   }
@@ -629,13 +595,8 @@ export class Scene3D {
     const tex = new THREE.CanvasTexture(canvas); tex.colorSpace = THREE.SRGBColorSpace; tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearFilter;
     if (plane.material.map) plane.material.map.dispose();
     plane.material.map = tex; plane.material.needsUpdate = true;
-    if (this.shape === 'sphere') {
-      // Isı canvas'ı (mx, mz) düzlemini kaplar: α = mx/Rc, β = mz/Rc. uv: u α boyunca, v β1→β0 (flipY).
-      const Rc = this.court.Rc, a0 = bounds.x0 / Rc, a1 = bounds.x1 / Rc, b0 = bounds.z0 / Rc, b1 = bounds.z1 / Rc;
-      const geo = this._sphereGridGeometry(Rc + 0.05, a0, a1, b0, b1, 56, 36, 0, (u, v) => [u, 1 - v]);
-      plane.geometry.dispose(); plane.geometry = geo;
-      return;
-    }
+    // küre: ısı dokusu tüm gezegen kabuğuna equirect olarak eşlenir (geometri hazır); ek işlem yok
+    if (this.shape === 'sphere') { void bounds; return; }
     const w = bounds.x1 - bounds.x0, d = bounds.z1 - bounds.z0;
     plane.scale.set(w, d, 1); plane.position.set((bounds.x0 + bounds.x1) / 2, 0.04, (bounds.z0 + bounds.z1) / 2);
   }

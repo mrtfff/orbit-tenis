@@ -347,31 +347,40 @@ function sphereEnv(planetDesc, { radius = 15, netHeight = 1.0, surface = 'hard',
   return { planet, court, phys, surface: srf };
 }
 
-test('küre kort geometrisi: R=15 m, yüzey açılımı, yarımküreler, varsayılan ayar ve motor seçimi', () => {
+test('tüm gezegen kort geometrisi: R=15 m yüzeyin tamamı oyun alanı, yarımküreler, varsayılan ayar ve motor seçimi', () => {
   const c = sphereCourt({ radius: 15, netHeight: 1.0 });
-  assert.equal(c.shape, 'sphere');
-  close(c.halfLength, 15 * 62 * DEG, 1e-9); close(c.halfSingles, 15 * 30 * DEG, 1e-9); close(c.halfDoubles, 15 * 40 * DEG, 1e-9);
-  close(c.halfLength * 2, 32.46, 0.01); close(c.halfSingles * 2, 15.71, 0.01); close(c.serviceLine, 15 * 62 * DEG * 0.5385, 1e-9);
+  assert.equal(c.shape, 'sphere'); assert.equal(c.wholePlanet, true);
+  close(c.halfLength, 15 * Math.PI / 2, 1e-9); close(c.halfSingles, 15 * Math.PI, 1e-9); close(c.halfDoubles, 15 * Math.PI, 1e-9);
+  close(c.halfLength * 2, 47.124, 0.01, 'kutuptan kutuba πR'); close(c.circumference, 94.248, 0.01, 'çevre 2πR'); close(c.area, 2827.43, 0.05, 'yüzey alanı 4πR²');
+  close(c.serviceLine, 15 * 33.4 * DEG, 1e-9, 'servis yayı R·αS'); close(c.serviceLine, 8.744, 0.01);
   assert.equal(c.netHeight, 1.0); assert.equal(c.Rc, 15);
-  assert.ok(c.inSinglesDir(sphereDir(30 * DEG, 10 * DEG)) && !c.inSinglesDir(sphereDir(30 * DEG, 35 * DEG)) && !c.inSinglesDir(sphereDir(70 * DEG, 0)));
+  // TÜM YÜZEY oyundur: kutba yakın, boylamca en uzak, ekvatora yakın her nokta geçerli
+  assert.ok(c.inSinglesDir(sphereDir(60 * DEG, 150 * DEG)) && c.inSinglesDir(sphereDir(-85 * DEG, -170 * DEG)) && c.inSinglesDir(sphereDir(5 * DEG, 0)) && c.inSinglesDir(sphereDir(-88 * DEG, 179 * DEG)), 'her yüzey noktası geçerli');
   assert.equal(c.sideOfDir(sphereDir(-10 * DEG, 0)), 0); assert.equal(c.sideOfDir(sphereDir(10 * DEG, 0)), 1);
-  assert.ok(c.serveDir(0)[0] < 0 && c.serveDir(1)[0] > 0, 'servis yönleri zıt yarımkürelerde');
-  assert.ok(c.homeDir(0)[0] < 0 && c.homeDir(1)[0] > 0);
-  // oyuncular kendi yarımkürelerinden dışarı çıkamaz (file çitine de giremez)
-  const p1 = c.clampDir(0, sphereDir(40 * DEG, 50 * DEG)), a1 = sphereAngles(p1);
-  assert.ok(p1[0] < 0 && Math.abs(a1.beta) <= c.betaMax + 1e-9 && Math.abs(a1.alpha) <= c.alphaMax + 1e-9 && Math.abs(a1.alpha) >= c.alphaNet - 1e-9);
-  const p2 = c.clampDir(1, sphereDir(-40 * DEG, -50 * DEG));
-  assert.ok(p2[0] > 0);
+  // oyuncular kendi yarımkürelerinin TAMAMINDA (kutba kadar, her boylamda) hareket edebilir; file bölgesine giremez
+  const p1 = c.clampDir(0, sphereDir(-40 * DEG, 50 * DEG)), a1 = sphereAngles(p1);
+  close(a1.alpha, -40 * DEG, 1e-12); close(a1.beta, 50 * DEG, 1e-12); assert.ok(p1[0] < 0);
+  const p1b = sphereAngles(c.clampDir(0, sphereDir(-89.9 * DEG, 179 * DEG)));
+  close(p1b.alpha, -c.alphaMax, 1e-12); assert.ok(Math.abs(p1b.alpha) > 87 * DEG, 'kutba kadar gidebilir'); close(Math.abs(p1b.beta), 179 * DEG, 1e-9, 'boylam serbest');
+  const p1n = sphereAngles(c.clampDir(0, sphereDir(10 * DEG, -170 * DEG))); // rakip yarıya geçemez, file bölgesine giremez
+  close(p1n.alpha, -c.alphaNet, 1e-12); close(p1n.beta, -170 * DEG, 1e-9);
+  const p2 = sphereAngles(c.clampDir(1, sphereDir(40 * DEG, -50 * DEG)));
+  close(p2.alpha, 40 * DEG, 1e-12); close(p2.beta, -50 * DEG, 1e-9);
+  const p2n = sphereAngles(c.clampDir(1, sphereDir(-70 * DEG, 170 * DEG)));
+  close(p2n.alpha, c.alphaNet, 1e-12, 'P2 file bölgesine giremez (α ≥ +alphaNet)');
+  assert.ok(c.serveDir(0)[0] < 0 && c.serveDir(1)[0] > 0, 'servis yönleri zıt yarımkürelerde'); assert.ok(c.homeDir(0)[0] < 0 && c.homeDir(1)[0] > 0);
+  // harita: x = Rc·α ∈ ±πRc/2, z = Rc·β ∈ ±πRc
+  close(c.map.x0, -15 * Math.PI / 2, 1e-9); close(c.map.z1, 15 * Math.PI, 1e-9);
   // aynı (α,β) → aynı nokta; açıortay; harita koordinatı = Rc·açı
   close(sphereAngleBetween(sphereDir(-62 * DEG, 0), sphereDir(62 * DEG, 0)) / DEG, 124, 1e-9);
   const ang = sphereAngles(sphereDir(25 * DEG, -15 * DEG));
   close(ang.alpha, 25 * DEG, 1e-12); close(ang.beta, -15 * DEG, 1e-12);
-  // varsayılan ayarlar: küre kort, R=15, file 1 m, ince kubbe havası; motor fabrikası
+  // varsayılan ayarlar: küre kort (tüm gezegen), R=15, file 1 m, ince kubbe havası; motor fabrikası
   const s = defaultSettings();
   assert.equal(s.court.shape, 'sphere'); assert.equal(s.court.sphereRadius, 15); assert.equal(s.court.sphereNetHeight, 1.0);
-  const eng = createEngine(s, { seed: 1 }); assert.ok(eng instanceof SphereEngine); assert.equal(eng.court.shape, 'sphere');
+  const eng = createEngine(s, { seed: 1 }); assert.ok(eng instanceof SphereEngine); assert.equal(eng.court.shape, 'sphere'); assert.equal(eng.court.wholePlanet, true);
   const sf = defaultSettings(); sf.court.shape = 'flat';
-  const engF = createEngine(sf, { seed: 1 }); assert.ok(engF instanceof TennisEngine); assert.equal(engF.court.shape, 'flat');
+  const engF = createEngine(sf, { seed: 1 }); assert.ok(engF instanceof TennisEngine); assert.equal(engF.court.wholePlanet, undefined);
 });
 
 test('küre fiziği: merkeze doğru Ay çekimi μ=g·R², dairesel yörünge ve kaçış', () => {
@@ -530,7 +539,9 @@ test('küre motoru: Ay küre kortta AI-AI tek oyunluk maç tamamlanır (fizik, k
     assert.ok(Math.hypot(...b.pos) > 0);
     if (b.x > eng.heat.x0 && b.x < eng.heat.x1 && b.z > eng.heat.z0 && b.z < eng.heat.z1) inHeat++;
   }
-  assert.equal(eng.heat.total, inHeat, 'ısı haritası yalnızca harita sınırları içindeki sekmeleri sayar');
+  assert.equal(inHeat, eng.allBounces.length, 'tüm gezegen haritası: her sekme harita sınırları içindedir');
+  assert.equal(eng.heat.total, eng.allBounces.length, 'ısı haritası tüm sekmeleri sayar');
+  assert.ok(Math.abs(eng.heat.z1 - 15 * Math.PI) < 1e-9 && Math.abs(eng.heat.x1 - 15 * Math.PI / 2) < 1e-9, 'ısı ızgarası tüm gezegeni kaplar');
   const p0 = eng.pointLog[0];
   assert.ok(p0.traj.length > 10 && p0.traj.every((t) => Array.isArray(t.pos) && t.pos.length === 3 && Number.isFinite(t.x) && Number.isFinite(t.z)));
   assert.ok(p0.replay && p0.replay.frames.length > 15);
@@ -559,7 +570,7 @@ test('küre ayarları: Dünya çekimi ve özel R/file motoru değiştirir; antre
   const eng = createEngine(s, { seed: 3 });
   close(eng.g0, 9.7803, 0.01, 'Dünya etkin çekimi küreye uygulanır'); close(eng.phys.mu, eng.g0 * 144, 1e-6);
   close(eng.phys.vc, Math.sqrt(eng.g0 * 12), 1e-9); assert.ok(eng.phys.vc > 10.5, 'Dünya çekiminde yörünge hızı yüksek');
-  assert.equal(eng.court.Rc, 12); assert.equal(eng.court.netHeight, 1.2); close(eng.court.halfLength, 12 * 62 * DEG, 1e-9);
+  assert.equal(eng.court.Rc, 12); assert.equal(eng.court.netHeight, 1.2); close(eng.court.halfLength, 12 * Math.PI / 2, 1e-9); close(eng.court.serviceLine, 12 * 33.4 * DEG, 1e-9);
   close(eng.surface.e, 0.6, 1e-12); assert.equal(eng.surface.id, 'clay');
   assert.equal(eng.phys.atmoOn, true); close(eng.phys.rho0, 1.225, 1e-12, 'Dünya preseti 1 atm hava getirir');
   const vacS = defaultSettings(); vacS.planet = { preset: 'moon' }; const vacE = createEngine(vacS, { seed: 3 });
@@ -577,13 +588,14 @@ test('küre ayarları: Dünya çekimi ve özel R/file motoru değiştirir; antre
   const tr = normalizeTraining({});
   const ses = createTraining(defaultSettings(), tr, { seed: 4242, hooks: { onEvent: () => {} } });
   assert.ok(ses instanceof SphereTrainingSession); assert.equal(ses.targets.length, 6);
-  assert.ok(ses.targets.every((tg) => Math.abs(tg.alpha) < 62 * DEG && Math.abs(tg.beta) < 30 * DEG && tg.dir.length === 3 && tg.r > 1));
+  assert.ok(ses.targets.every((tg) => Math.abs(tg.alpha) < 90 * DEG && Math.abs(tg.alpha) > 10 * DEG && Math.abs(tg.beta) <= Math.PI && tg.dir.length === 3 && tg.r > 1));
+  assert.ok(ses.targets.filter((t) => t.side === 1).every((t) => t.alpha > 0 && t.dir[0] > 0) && ses.targets.filter((t) => t.side === 0).every((t) => t.alpha < 0 && t.dir[0] < 0), 'hedefler rakip yarımkürelerde');
   assert.equal(ses.targets.filter((t) => t.side === 0).length, 3); assert.equal(ses.targets.filter((t) => t.side === 1).length, 3);
   const sum = ses.fastTrain(24);
   assert.equal(sum.shots, 24); assert.equal(tr.p1.shots + tr.p2.shots, 24); assert.equal(tr.p1.shots, 12);
-  assert.ok(sum.hits >= 14 && sum.hits <= 24, 'küre antrenmanı isabetli ama kusursuz değil: ' + sum.hits);
+  assert.ok(sum.hits >= 12 && sum.hits <= 23, 'küre antrenmanı isabetli ama kusursuz değil: ' + sum.hits);
   assert.ok(sum.xp > 0 && tr.p1.xp + tr.p2.xp === sum.xp); assert.ok(tr.p1.level >= 1 || tr.p2.level >= 1);
-  const ts = trainingSummary(tr); assert.ok(ts.p1.acc > 30 && ts.p1.acc <= 100);
+  const ts = trainingSummary(tr); assert.ok(ts.p1.acc > 30 && ts.p1.acc < 100);
   // canlı küre antrenmanı: 4 atış izlenir, yüzeyde sekme işaretleri üretilir
   const tr2 = normalizeTraining({});
   const ses2 = createTraining(defaultSettings(), tr2, { seed: 5, hooks: { onEvent: () => {} } });

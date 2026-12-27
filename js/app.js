@@ -62,7 +62,7 @@ function surfaceFromSettings(c = {}) {
   return { ...baseS, e: c.restitution ?? baseS.e, mu: c.friction ?? baseS.mu };
 }
 function courtSummary(c) {
-  if (isSphereCourt(c)) return t('courtSphereFmt', { R: fmtNum(c.Rc, 4), l: fmtNum(c.halfLength * 2, 4), w: fmtNum(c.halfSingles * 2, 4), h: fmtNum(c.netHeight, 3) });
+  if (isSphereCourt(c)) return t('courtSphereFmt', { R: fmtNum(c.Rc, 4), h: fmtNum(c.netHeight, 3) });
   return t('courtFmt', { scale: fmtNum(c.scale, 3), l: fmtNum(c.halfLength * 2, 4), w: fmtNum(c.halfSingles * 2, 4) });
 }
 
@@ -384,7 +384,7 @@ function updateCourtReadout() {
       const c = sphereCourt({ radius: Rc, netHeight: nh });
       let g = NaN; try { g = buildPlanetDesc(planetFormDescriptor()).surfaceGravityEffective(0); } catch (err) { /* gezegen alanları geçersizse atla */ }
       const gLine = Number.isFinite(g) ? t('sphereGravityFmt', { g: fmtNum(g, 5), mu: fmtNum(g * Rc * Rc, 5) }) : '';
-      el.innerHTML = `${esc(t('sphereDimsFmt', { R: fmtNum(Rc, 4), l: fmtNum(c.halfLength * 2, 4), w: fmtNum(c.halfSingles * 2, 4), s: fmtNum(c.serviceLine, 4), h: fmtNum(nh, 3), circ: fmtNum(2 * Math.PI * Rc, 4) }))}<br>e = <b>${fmtNum(e, 3)}</b> · μ = <b>${fmtNum(mu, 3)}</b> · ${esc(gLine)}`;
+      el.innerHTML = `${esc(t('sphereDimsFmt', { R: fmtNum(Rc, 4), circ: fmtNum(c.circumference, 5), pole: fmtNum(c.poleToPole, 5), area: fmtNum(c.area, 6), s: fmtNum(c.serviceLine, 4), h: fmtNum(nh, 3) }))}<br>e = <b>${fmtNum(e, 3)}</b> · μ = <b>${fmtNum(mu, 3)}</b> · ${esc(gLine)}`;
       return;
     }
     const scale = clamp(Number($('setScale').value) || 2, 0.5, 5); const nh = clamp(Number($('setNetHeight').value) || 0.914, 0.3, 1.5);

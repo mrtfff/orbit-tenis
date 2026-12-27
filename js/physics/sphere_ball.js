@@ -22,6 +22,7 @@ export class SpherePhysics {
     this.Rc = env.court.Rc;
     this.netHeight = env.court.netHeight;
     this.escapeDist = env.court.escapeDist;
+    this.escapeCallAlt = this.netHeight + (env.court.escapeAboveNet ?? 3.0); // net üstünde "kaçtı" ilan etme yüksekliği
     this.surface = env.surface || { e: 0.75, mu: 0.35 };
     this.ball = { ...TENNIS_BALL, ...(env.ball || {}) };
     this.mass = this.ball.mass; this.radius = this.ball.radius; this.Cd = this.ball.drag_coefficient;
@@ -177,8 +178,16 @@ export class SpherePhysics {
       // adımı kabul et
       tLocal += h; remaining -= h;
       y = y5;
-      // 3) kaçış: küreden çok uzaklaştı
-      if (Math.hypot(y[0], y[1], y[2]) > Rc + this.escapeDist) {
+      // 3) kaçış (aut): (a) küreden çok uzaklaştı ya da (b) file bölgesini aşmış, dışa gidiyor ve yörünge bağlı değil
+      //    (enerji ≥ 0 → hiç dönmeyecek; yüksek ama bağlı yaylar aut sayılmaz). Hava sürüklemesi bağlarsa top döner.
+      const rr = Math.hypot(y[0], y[1], y[2]);
+      let escaped = rr > Rc + this.escapeDist;
+      if (!escaped && rr > Rc + this.escapeCallAlt) {
+        const vrOut = (y[0] * y[3] + y[1] * y[4] + y[2] * y[5]) / rr;
+        const eps = 0.5 * (y[3] * y[3] + y[4] * y[4] + y[5] * y[5]) - this.mu / rr;
+        if (vrOut > 0.25 && eps > 0.02 * this.mu / rr) escaped = true;
+      }
+      if (escaped) {
         events.push({ type: 'left_arena', tRel: tLocal, pos: [y[0], y[1], y[2]], vel: [y[3], y[4], y[5]] });
         dead = true; break;
       }

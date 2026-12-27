@@ -168,25 +168,41 @@ export class SphereEngine {
   }
 
   // ---------------------------------------------------------------- vuruş
-  /** Oyuncu vuruşu: hedef yöne (küre yüzeyinde) çözer, topu fırlatır, kurala ve AI'ya bildirir. */
+  /** Oyuncu vuruşu: hedef yöne (küre yüzeyinde) çözer, topu fırlatır, kurala ve AI'ya bildirir.
+   *  Hata modları (TÜM GEZEGEN KORT'ta çizgi dışı yoktur): 'net' → file çitine tak, 'short' → kendi yarımküresine kısa düşür,
+   *  'escape' → aşırı güçle gezegenden kaçır (aut). */
   doHit(playerIdx, shot, opts = {}) {
     if (!this.ball.active) return false;
-    const phys = this.phys;
+    const phys = this.phys, c = this.court;
     const from = [...this.ball.state.pos];
-    const tgt = shot.targetDir;
-    if (!tgt) return false;
-    // önce istenen vuruş; olmazsa daha yüksek açılarla / lob ile dene (özellikle servis ve uzun köşe vuruşları)
-    let res = solveSphereShot(phys, from, tgt, { shotType: shot.shotType, spinScale: shot.spinScale, thetaDeg: shot.thetaDeg });
-    if (!res) res = solveSphereShot(phys, from, tgt, { shotType: shot.shotType, spinScale: shot.spinScale, thetaDeg: shot.thetaDeg !== undefined ? shot.thetaDeg + 8 : 17 });
-    // lob isteği menzil dışındaysa (44° bu kürede kaçış hızını aşar) daha alçak lob açıları dene
-    if (!res && shot.shotType === 'lob') {
-      for (const th of [36, 30, 26, 20, 14]) { res = solveSphereShot(phys, from, tgt, { shotType: 'lob', spinScale: shot.spinScale, thetaDeg: th }); if (res) break; }
+    if (!shot.targetDir) return false;
+    let tgt = shot.targetDir;
+    let shotType = shot.shotType || 'flat', thetaDeg = shot.thetaDeg;
+    const spinScale = shot.spinScale;
+    let errorMode = shot.errorMode || null;
+    // 'short': topu kendi yarımküresine (fileye yakın) düşür → kendi sahası hatası
+    if (errorMode === 'short') {
+      const sg = playerIdx === 0 ? -1 : 1;
+      const ownA = sg * (14 + 14 * this.rng()) * Math.PI / 180, ownB = (this.rng() * 2 - 1) * Math.PI * 0.6;
+      tgt = sphereDir(ownA, ownB); shotType = 'flat'; thetaDeg = 24;
     }
-    if (!res) res = solveSphereShot(phys, from, tgt, { shotType: 'topspin', spinScale: shot.spinScale, thetaDeg: 24 });
-    if (!res) res = solveSphereShot(phys, from, tgt, { shotType: 'lob', spinScale: shot.spinScale, thetaDeg: 40 });
+    const solve = (st, th) => solveSphereShot(phys, from, tgt, { shotType: st, spinScale, thetaDeg: th });
+    // önce istenen vuruş; olmazsa daha yüksek açı / lob / topspin ile dene (servis ve uzun hedefler için)
+    let res = solve(shotType, thetaDeg);
+    if (!res) res = solve(shotType, thetaDeg !== undefined ? thetaDeg + 8 : 17);
+    if (!res && shotType === 'lob' && errorMode !== 'short') {
+      for (const th of [36, 30, 26, 20, 14]) { res = solve('lob', th); if (res) break; } // 44° bu kürede uzun hedefte kaçış hızını aşar
+    }
+    if (!res) res = solve('topspin', 24);
+    if (!res) res = solve('lob', 40);
+    if (!res && errorMode === 'short') { // kısa hedef çözülemediyse: normal hedefe file hatası dene
+      errorMode = 'net'; tgt = shot.targetDir; shotType = shot.shotType || 'flat';
+      res = solveSphereShot(phys, from, tgt, { shotType, spinScale, thetaDeg: shot.thetaDeg });
+      if (!res) res = solveSphereShot(phys, from, tgt, { shotType: 'flat', spinScale, thetaDeg: 17 });
+    }
     if (!res) return false;
-    if (shot.errorMode === 'net') {
-      // planlı hata: hızı düşürerek topu file çitine takacak çarpanı ara (bulunamazsa kısa düşer)
+    if (errorMode === 'net') {
+      // planlı hata: hızı düşürerek topu file çitine takacak çarpanı ara (bulunamazsa kısa düşer → yine hata)
       let picked = null;
       for (const k of [0.92, 0.86, 0.8, 0.74, 0.68, 0.62, 0.56, 0.5, 0.44, 0.38]) {
         const v0 = res.v0.map((v) => v * k);
@@ -196,6 +212,15 @@ export class SphereEngine {
       }
       if (!picked) { const k = 0.72 + 0.1 * this.rng(); picked = { v0: res.v0.map((v) => v * k), speed: res.speed * k }; }
       res = { ...res, v0: picked.v0, speed: picked.speed };
+    } else if (errorMode === 'escape') {
+      // aşırı güçlü vuruş: kaçış hızının üstünde, 32°–54° yükselişle rakip yarımküre yönüne → gezegenden kaçar (aut)
+      const r0 = norm3(from), n0 = [from[0] / r0, from[1] / r0, from[2] / r0];
+      const td = shot.targetDir || tgt; const ct = dot(n0, td);
+      let tg = [td[0] - n0[0] * ct, td[1] - n0[1] * ct, td[2] - n0[2] * ct]; const tl = norm3(tg) || 1; tg = tg.map((v) => v / tl);
+      const el = (32 + 22 * this.rng()) * Math.PI / 180, ce = Math.cos(el), se = Math.sin(el);
+      const vEsc = Math.sqrt(2 * phys.mu / r0) * (1.06 + 0.07 * this.rng());
+      const v0 = [0, 1, 2].map((i) => vEsc * (ce * tg[i] + se * n0[i]));
+      res = { ...res, v0, spin: [0, 0, 0], speed: vEsc };
     }
     this.ball.state.vel = [...res.v0];
     this.ball.state.spin = [...res.spin];
@@ -281,8 +306,9 @@ export class SphereEngine {
 
   // ---------------------------------------------------------------- ısı haritası (yüzey açılımı)
   _makeHeat() {
-    const nx = 64, nz = 32, c = this.court;
-    return { nx, nz, counts: new Float32Array(nx * nz), x0: -c.halfLength - 2, x1: c.halfLength + 2, z0: -c.halfDoubles - 2, z1: c.halfDoubles + 2, total: 0 };
+    // TÜM GEZEGEN: harita x = Rc·α (kutuptan kutba) ∈ ±πRc/2, z = Rc·β (boylam) ∈ ±πRc; hücreler ~0.5 m
+    const c = this.court, m = c.map, nx = 96, nz = 192;
+    return { nx, nz, counts: new Float32Array(nx * nz), x0: m.x0, x1: m.x1, z0: m.z0, z1: m.z1, total: 0 };
   }
   _heatAdd(x, z) {
     const h = this.heat; if (!h) return;
