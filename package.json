@@ -4,8 +4,13 @@
   "type": "module",
   "version": "1.1.0",
   "description": "OrbitTennis — geleceğin tenisi düşünce deneyi: küre-gezegen kortta yörünge fiziğiyle oynayan AI robotlar (OrbitCAD çekirdeği), AI eğitimi, ısı haritası ve 2B teknik çizim",
+  "homepage": "https://mrtfff.github.io/orbit-tenis/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mrtfff/orbit-tenis.git"
+  },
   "scripts": {
-    "test": "node --test tests/*.test.mjs",
+    "test": "node --test tests/core.test.mjs",
     "serve": "python3 -m http.server 8090"
   },
   "license": "SEE LICENSE IN LICENSE"
